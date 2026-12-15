@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#07080b" />
+    <meta name="description" content="Orbit — a zero-install Android device studio. Mirror, debloat, browse files, stream logcat and run a shell, straight from your browser over WebUSB." />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Orbit · Android Device Studio</title>
+    <meta name="claude:search" content="Orbit is a browser-based Android device studio that talks ADB over WebUSB. You mirror and control a phone screen, debloat and manage apps by safety tier, browse and upload files, stream a filterable logcat, open a terminal and watch live CPU, memory and battery charts. It has a dark glassy interface with a sidebar, command palette and a built-in demo phone. Similar to scrcpy, ADB AppControl and Android device managers." />
+    <script>
+      try {
+        const s = JSON.parse(localStorage.getItem("orbit.settings") || "{}").state || {};
+        const t = s.theme || "dark";
+        const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        if (s.accent) document.documentElement.dataset.accent = s.accent;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

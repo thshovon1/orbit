@@ -1,0 +1,744 @@
+import { DemoScreen } from "./demo-screen";
+import { DEMO_PACKAGES } from "./knowledge";
+import { makeLogLine } from "./parse";
+import type {
+  AppPackage,
+  DeviceClient,
+  DeviceInfo,
+  FileEntry,
+  LogLevel,
+  LogLine,
+  MirrorOptions,
+  MirrorSession,
+  PackageAction,
+  PackageDetails,
+  ProcessInfo,
+  Progress,
+  Pty,
+  RebootMode,
+  Vitals,
+} from "./types";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const jitter = (ms: number) => sleep(ms * (0.6 + Math.random() * 0.8));
+
+/* ------------------------------------------------------------------ */
+/* Virtual filesystem                                                  */
+/* ------------------------------------------------------------------ */
+interface VNode {
+  type: "dir" | "file" | "link";
+  size: number;
+  mtime: number;
+  target?: string;
+  children?: Map<string, VNode>;
+  content?: Blob | string;
+}
+
+const DAY = 86_400_000;
+function dir(children: Record<string, VNode> = {}, ago = 30): VNode {
+  return { type: "dir", size: 3488, mtime: Date.now() - ago * DAY, children: new Map(Object.entries(children)) };
+}
+function file(size: number, ago = 5, content?: string): VNode {
+  return { type: "file", size, mtime: Date.now() - ago * DAY - Math.random() * DAY, content };
+}
+
+function buildFs(): VNode {
+  const photos: Record<string, VNode> = {};
+  for (let i = 0; i < 18; i++) photos[`IMG_202612${String(1 + (i % 14)).padStart(2, "0")}_${String(90000 + i * 731)}.jpg`] = file(2_400_000 + i * 97_000, i * 0.8);
+  const shots: Record<string, VNode> = {};
+  for (let i = 0; i < 7; i++) shots[`Screenshot_20261${2 - (i % 2)}${10 + i}_1${i}4521.png`] = file(780_000 + i * 31_000, i);
+  const sd = dir({
+    Alarms: dir(),
+    Android: dir({ data: dir(), media: dir(), obb: dir() }, 200),
+    DCIM: dir({ Camera: dir(photos, 1), Screenshots: dir(shots, 2) }),
+    Documents: dir({
+      "notes.txt": file(412, 3, "Orbit demo notes\n================\n\n• Drag files onto this window to upload them.\n• Click an image to preview it.\n• Everything here lives in memory and resets on reload.\n"),
+      "Invoice-2026-11.pdf": file(184_220, 21),
+      "Resume.pdf": file(96_400, 60),
+      "build.gradle.kts": file(1_820, 9, 'plugins {\n    id("com.android.application")\n    kotlin("android")\n}\n\nandroid {\n    namespace = "dev.orbit.demo"\n    compileSdk = 36\n}\n'),
+    }),
+    Download: dir({
+      "orbit-sample.apk": file(4_812_000, 2),
+      "wallpaper-aurora.png": file(1_240_000, 4),
+      "podcast-ep42.mp3": file(38_400_000, 6),
+      "dataset.csv": file(2_310, 1, "device,model,android\nS25 Ultra,SM-S938B,16\nPixel 9 Pro,GZC4K,16\nNothing 3,A024,15\n"),
+    }),
+    Movies: dir({ "trip-2026.mp4": file(412_000_000, 40) }),
+    Music: dir({ "Night Drive.flac": file(32_000_000, 80), "Signals.mp3": file(8_200_000, 81) }),
+    Notifications: dir(),
+    Pictures: dir({ Wallpapers: dir({ "aurora.png": file(1_240_000, 4) }) }),
+    Podcasts: dir(),
+    Recordings: dir({ "Meeting 2026-12-11.m4a": file(12_400_000, 4) }),
+    Ringtones: dir(),
+  });
+  return dir(
+    {
+      sdcard: { type: "link", size: 0, mtime: Date.now() - 400 * DAY, target: "/storage/emulated/0" },
+      storage: dir({ emulated: dir({ "0": sd }), self: dir() }, 400),
+      data: dir({}, 400),
+      system: dir(
+        {
+          app: dir(),
+          bin: dir(),
+          etc: dir(),
+          fonts: dir(),
+          framework: dir(),
+          lib64: dir(),
+          "priv-app": dir(),
+          "build.prop": file(4_880, 400, "ro.system.build.version.release=16\nro.system.build.version.sdk=36\nro.product.system.brand=samsung\n"),
+        },
+        400,
+      ),
+      vendor: dir({}, 400),
+      product: dir({}, 400),
+      apex: dir({}, 400),
+      proc: dir({}, 0),
+      dev: dir({}, 0),
+      sys: dir({}, 0),
+      "init.rc": file(2_048, 400),
+    },
+    400,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Demo device                                                         */
+/* ------------------------------------------------------------------ */
+const USER_APPS = [
+  "com.spotify.music",
+  "com.whatsapp",
+  "org.telegram.messenger",
+  "com.discord",
+  "com.figma.mirror",
+  "com.notion.id",
+  "com.duolingo",
+  "com.strava",
+  "md.obsidian",
+  "org.mozilla.firefox",
+  "com.termux",
+  "com.github.android",
+];
+
+const LOG_TEMPLATES: [LogLevel, string, string][] = [
+  ["I", "ActivityManager", "Start proc {pid}:{pkg}/u0a{uid} for service {{pkg}/.SyncService}"],
+  ["D", "WindowManager", "relayoutWindow: Window{{hex} u0 {pkg}/.MainActivity} viewVisibility=0"],
+  ["I", "SurfaceFlinger", "Display 0 HWC layers: 4, client composition: 0, refresh 120.00 Hz"],
+  ["D", "InputDispatcher", "Delivering touch to (server) action: 0x0, toolType: 1"],
+  ["W", "NetworkMonitor/100", "PROBE_DNS connectivitycheck.gstatic.com 21ms OK"],
+  ["I", "BatteryService", "level:{bat} scale:100 temp:{temp} voltage:4123 health:2"],
+  ["D", "BluetoothAdapter", "isLeEnabled(): ON"],
+  ["E", "chatty", "uid=1000(system) Binder:1572_14 identical 3 lines"],
+  ["V", "AudioFlinger", "mixer(0x{hex}) throttle end: throttle time(12)"],
+  ["I", "PackageManager", "Package {pkg} codePath changed; rescanning"],
+  ["W", "ActivityTaskManager", "Background activity start [callingPackage: {pkg}; callingUid: {uid}] blocked"],
+  ["E", "AndroidRuntime", "FATAL EXCEPTION: main Process: {pkg}, PID: {pid} java.lang.IllegalStateException: Demo crash"],
+  ["D", "OrbitDemo", "Simulated log line #{n} · logcat streaming works without hardware"],
+  ["I", "wpa_supplicant", "wlan0: CTRL-EVENT-SIGNAL-CHANGE above=1 signal=-48 noise=-92 txrate=1200900"],
+  ["D", "ThermalService", "skin temperature {temp2}°C status NONE"],
+  ["W", "JobScheduler", "Job {uid} running for 600s: com.google.android.gms/.chimera.GmsIntentOperationService"],
+  ["F", "libc", "Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR) fault addr 0x0 in tid {pid} (RenderThread)"],
+  ["I", "GnssLocationProvider", "reportLocation: accuracy 3.2m, satellites 24/38"],
+];
+
+export class DemoDeviceClient implements DeviceClient {
+  readonly transport = "demo" as const;
+  readonly id = "demo:orbit";
+  readonly serial = "R5CX2DEMO01";
+  #disconnect!: () => void;
+  readonly disconnected = new Promise<void>((r) => (this.#disconnect = r));
+  #fs = buildFs();
+  #pkgs: AppPackage[];
+  #cpu = { total: 1e7, idle: 8e6 };
+  #t0 = Date.now();
+  #battery = 78;
+  #charging = true;
+  #load = 0.18;
+  #settings = new Map<string, string>([["global:window_animation_scale", "1.0"], ["system:screen_brightness", "128"]]);
+
+  constructor() {
+    const sys = DEMO_PACKAGES.filter((p) => !p.startsWith("com.miui") && !p.startsWith("com.xiaomi") && !p.startsWith("com.heytap") && !p.startsWith("com.coloros") && !p.startsWith("com.oplus") && !p.startsWith("com.oneplus") && !p.startsWith("com.realme") && !p.startsWith("com.mi."));
+    const extra = ["com.android.carrierconfig", "com.android.wallpaper.livepicker", "com.samsung.android.app.aodservice", "com.android.hotspot2.osulogin", "com.android.egg", "com.samsung.android.svoiceime"];
+    this.#pkgs = [
+      ...[...sys, ...extra].map((name, i) => ({
+        name,
+        path: `/system/${i % 3 ? "priv-app" : "app"}/${name.split(".").pop()}/${name.split(".").pop()}.apk`,
+        system: !["com.facebook.katana", "com.netflix.mediaclient", "com.linkedin.android", "com.tiktok.android", "com.instagram.android", "com.whatsapp", "com.spotify.music"].includes(name),
+        enabled: !["com.samsung.android.game.gamehome", "com.samsung.android.app.tips"].includes(name),
+        installed: !["com.facebook.appmanager", "com.samsung.sree"].includes(name),
+        uid: 10000 + i,
+      })),
+      ...USER_APPS.map((name, i) => ({ name, path: `/data/app/~~demo${i}==/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10400 + i })),
+    ]
+      .filter((p, i, a) => a.findIndex((q) => q.name === p.name) === i)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async info(): Promise<DeviceInfo> {
+    await jitter(250);
+    return {
+      manufacturer: "Samsung",
+      brand: "samsung",
+      model: "SM-S938B",
+      marketName: "Galaxy S25 Ultra",
+      codename: "pa3q",
+      androidVersion: "16",
+      sdk: 36,
+      securityPatch: "2026-12-01",
+      buildId: "BP2A.250605.031.A2.S938BXXU5BYK1",
+      fingerprint: "samsung/pa3qxxx/pa3q:16/BP2A.250605.031.A2/S938BXXU5BYK1:user/release-keys",
+      abi: "arm64-v8a",
+      socModel: "SM8750",
+      socName: "Snapdragon 8 Elite for Galaxy",
+      hardware: "qcom",
+      kernel: "6.6.56-android15-8-gd4f1c0a9e2b1-ab12871634",
+      serial: this.serial,
+      screen: { width: 1440, height: 3120, density: 600 },
+      bootloaderLocked: true,
+      slot: null,
+      verifiedBoot: "green",
+      totalRamKb: 11_843_472,
+      cpuCores: 8,
+      rooted: false,
+    };
+  }
+
+  async vitals(): Promise<Vitals> {
+    await jitter(60);
+    // random-walk the CPU load so charts look alive
+    this.#load = Math.min(0.95, Math.max(0.04, this.#load + (Math.random() - 0.5) * 0.18 + (Math.random() < 0.05 ? 0.4 : 0)));
+    const dt = 150_000;
+    this.#cpu.total += dt;
+    this.#cpu.idle += dt * (1 - this.#load);
+    this.#battery = Math.min(100, Math.max(5, this.#battery + (this.#charging ? 0.05 : -0.03)));
+    const temp = 31 + this.#load * 14 + Math.random();
+    const totalKb = 11_843_472;
+    const base = [1.1, 1.1, 1.1, 1.1, 2.2, 2.2, 2.2, 4.3];
+    return {
+      at: Date.now(),
+      cpu: { ...this.#cpu },
+      mem: { totalKb, availableKb: totalKb * (0.38 + 0.06 * Math.sin(Date.now() / 20000)), swapTotalKb: 8_388_604, swapFreeKb: 5_100_000 },
+      storage: { totalKb: 494_000_000, usedKb: 211_400_000 },
+      battery: {
+        level: this.#battery,
+        status: this.#charging ? (this.#battery >= 100 ? "full" : "charging") : "discharging",
+        plugged: this.#charging ? "usb" : null,
+        health: "Good",
+        temperatureC: 29 + this.#load * 6,
+        voltageMv: 4120 + Math.round(Math.random() * 30),
+        currentMa: this.#charging ? 1450 - this.#load * 900 + Math.random() * 60 : -(320 + this.#load * 1400),
+        technology: "Li-ion",
+      },
+      coreFreqsMhz: base.map((b) => Math.round(b * 1000 * (0.35 + this.#load * 0.65 * (0.7 + Math.random() * 0.3)))),
+      uptimeSec: 3 * 86400 + 4 * 3600 + (Date.now() - this.#t0) / 1000,
+      thermalC: temp,
+      foreground: "com.sec.android.app.launcher",
+    };
+  }
+
+  async processes(): Promise<ProcessInfo[]> {
+    await jitter(200);
+    const names = [
+      ["system_server", "system"],
+      ["surfaceflinger", "system"],
+      ["com.android.systemui", "u0_a174"],
+      ["com.sec.android.app.launcher", "u0_a112"],
+      ["com.google.android.gms.persistent", "u0_a121"],
+      ["com.spotify.music", "u0_a402"],
+      ["android.hardware.graphics.composer@2.4-service", "system"],
+      ["adbd", "shell"],
+      ["logd", "logd"],
+      ["kworker/u16:3-events_unbound", "root"],
+      ["com.whatsapp", "u0_a401"],
+      ["audioserver", "audioserver"],
+      ["cameraserver", "cameraserver"],
+      ["vendor.qti.hardware.perf2-hal-service", "system"],
+      ["com.samsung.android.honeyboard", "u0_a190"],
+      ["media.swcodec", "mediacodec"],
+      ["netd", "root"],
+      ["top", "shell"],
+      ["init", "root"],
+      ["com.discord", "u0_a404"],
+    ];
+    return names
+      .map(([name, user], i) => ({
+        pid: [1572, 812, 2210, 2741, 3302, 9120, 790, 1022, 498, 17, 8840, 931, 940, 1105, 2833, 1200, 711, 12044, 1, 10221][i],
+        user,
+        cpu: Math.max(0, +(Math.random() * (i < 4 ? 18 : 6) * this.#load * 3).toFixed(1)),
+        mem: +(Math.random() * (i < 6 ? 4 : 1.2)).toFixed(1),
+        rssKb: Math.round(20_000 + Math.random() * (i < 6 ? 480_000 : 120_000)),
+        name,
+      }))
+      .sort((a, b) => b.cpu - a.cpu);
+  }
+
+  /* ------------------------- shell emulator ------------------------- */
+  #cwd = "/";
+  async shell(command: string): Promise<string> {
+    await jitter(80);
+    return this.#exec(command.trim());
+  }
+
+  #exec(cmdline: string): string {
+    if (!cmdline) return "";
+    if (cmdline.includes(";") || cmdline.includes("&&")) {
+      return cmdline
+        .split(/;|&&/)
+        .map((c) => this.#exec(c.trim()))
+        .filter(Boolean)
+        .join("\n");
+    }
+    const [cmd, ...args] = cmdline.split(/\s+/);
+    const arg = args.join(" ");
+    switch (cmd) {
+      case "echo":
+        return arg.replace(/^['"]|['"]$/g, "");
+      case "whoami":
+        return "shell";
+      case "id":
+        return "uid=2000(shell) gid=2000(shell) groups=2000(shell),1004(input),1007(log),1011(adb),1015(sdcard_rw),3003(inet) context=u:r:shell:s0";
+      case "pwd":
+        return this.#cwd;
+      case "cd": {
+        const target = this.#resolve(args[0] ?? "/sdcard");
+        const n = this.#node(target);
+        if (!n || n.type === "file") return `cd: ${args[0]}: No such file or directory`;
+        this.#cwd = target;
+        return "";
+      }
+      case "ls": {
+        const long = args.includes("-l") || args.includes("-la") || args.includes("-al");
+        const path = this.#resolve(args.find((a) => !a.startsWith("-")) ?? this.#cwd);
+        const n = this.#node(path);
+        if (!n) return `ls: ${path}: No such file or directory`;
+        if (path === "/data") return "ls: /data: Permission denied";
+        if (n.type === "file") return path;
+        const kids = [...(n.children?.entries() ?? [])];
+        if (!long) return kids.map(([k, v]) => (v.type === "dir" ? `\x1b[1;34m${k}\x1b[0m` : k)).join("  ");
+        return kids
+          .map(([k, v]) => `${v.type === "dir" ? "drwxrws---" : v.type === "link" ? "lrw-r--r--" : "-rw-rw----"} 2 u0_a174 media_rw ${String(v.size).padStart(10)} ${new Date(v.mtime).toISOString().slice(0, 16).replace("T", " ")} ${k}${v.target ? " -> " + v.target : ""}`)
+          .join("\n");
+      }
+      case "cat": {
+        if (arg === "/proc/meminfo") return "MemTotal:       11843472 kB\nMemFree:          612344 kB\nMemAvailable:    4502113 kB";
+        if (arg === "/proc/version") return "Linux version 6.6.56-android15-8 (build-user@build-host) (Android (11368308) clang version 18.0.1) #1 SMP PREEMPT";
+        const n = this.#node(this.#resolve(arg));
+        if (!n) return `cat: ${arg}: No such file or directory`;
+        if (n.type === "dir") return `cat: ${arg}: Is a directory`;
+        return typeof n.content === "string" ? n.content : "(binary file)";
+      }
+      case "getprop": {
+        const props: Record<string, string> = {
+          "ro.product.model": "SM-S938B",
+          "ro.product.brand": "samsung",
+          "ro.build.version.release": "16",
+          "ro.build.version.sdk": "36",
+          "ro.soc.model": "SM8750",
+          "ro.product.cpu.abi": "arm64-v8a",
+          "ro.build.version.security_patch": "2026-12-01",
+          "persist.sys.locale": "en-US",
+        };
+        if (args[0]) return props[args[0]] ?? "";
+        return Object.entries(props)
+          .map(([k, v]) => `[${k}]: [${v}]`)
+          .join("\n");
+      }
+      case "uname":
+        return args.includes("-a") ? "Linux localhost 6.6.56-android15-8 #1 SMP PREEMPT aarch64 Toybox" : "Linux";
+      case "date":
+        return new Date().toString();
+      case "uptime":
+        return ` ${new Date().toTimeString().slice(0, 8)} up 3 days,  4:12,  0 users,  load average: 4.12, 3.88, 3.71`;
+      case "df":
+        return "Filesystem      1K-blocks      Used Available Use% Mounted on\n/dev/block/dm-52 494000000 211400000 282600000  43% /data";
+      case "pm":
+        if (args[0] === "list" && args[1] === "packages")
+          return this.#pkgs
+            .filter((p) => (args.includes("-3") ? !p.system : args.includes("-s") ? p.system : true))
+            .map((p) => `package:${p.name}`)
+            .join("\n");
+        if (args[0] === "path") return `package:${this.#pkgs.find((p) => p.name === args[1])?.path ?? ""}`;
+        return "";
+      case "settings": {
+        const [op, ns, key, ...val] = args;
+        if (op === "get") return this.#settings.get(`${ns}:${key}`) ?? "null";
+        if (op === "put") this.#settings.set(`${ns}:${key}`, val.join(" "));
+        if (op === "delete") this.#settings.delete(`${ns}:${key}`);
+        return "";
+      }
+      case "wm":
+        if (args[0] === "size") return args[1] ? "" : "Physical size: 1440x3120";
+        if (args[0] === "density") return args[1] ? "" : "Physical density: 600";
+        return "";
+      case "dumpsys":
+        if (args[0] === "battery") return `Current Battery Service state:\n  AC powered: false\n  USB powered: ${this.#charging}\n  status: ${this.#charging ? 2 : 3}\n  health: 2\n  level: ${Math.round(this.#battery)}\n  scale: 100\n  voltage: 4123\n  temperature: 301\n  technology: Li-ion`;
+        return `(demo) dumpsys ${arg}: service output is simulated`;
+      case "top":
+      case "ps":
+        return "  PID USER         %CPU %MEM  RES ARGS\n 1572 system       12.0  4.1 480M system_server\n  812 system        6.2  0.9  98M surfaceflinger\n 2210 u0_a174       4.0  2.6 310M com.android.systemui";
+      case "input":
+      case "am":
+      case "cmd":
+      case "svc":
+      case "monkey":
+      case "screencap":
+      case "setprop":
+      case "mkdir":
+      case "touch":
+      case "rm":
+      case "mv":
+      case "true":
+        return "";
+      case "help":
+        return "Orbit demo shell — a simulated Android toolbox.\nTry: ls -l /sdcard, cat /sdcard/Documents/notes.txt, getprop, pm list packages -3, dumpsys battery, top, uname -a, settings get global window_animation_scale";
+      case "clear":
+        return "\x1b[2J\x1b[H";
+      case "exit":
+        return "";
+      default:
+        return `/system/bin/sh: ${cmd}: inaccessible or not found (demo shell — type 'help')`;
+    }
+  }
+
+  #resolve(p: string): string {
+    if (!p) return this.#cwd;
+    let path = p.startsWith("/") ? p : (this.#cwd === "/" ? "" : this.#cwd) + "/" + p;
+    const out: string[] = [];
+    for (const seg of path.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") out.pop();
+      else out.push(seg);
+    }
+    path = "/" + out.join("/");
+    return path;
+  }
+
+  #node(path: string): VNode | undefined {
+    let n: VNode | undefined = this.#fs;
+    const segs = path.split("/").filter(Boolean);
+    for (let i = 0; i < segs.length; i++) {
+      if (!n?.children) return undefined;
+      n = n.children.get(segs[i]);
+      if (n?.type === "link" && n.target && i < segs.length - 1) n = this.#node(n.target);
+    }
+    return n;
+  }
+
+  async openPty(): Promise<Pty> {
+    let dataCb: (d: string) => void = () => {};
+    let exitCb = () => {};
+    let line = "";
+    const history: string[] = [];
+    let hIdx = 0;
+    const prompt = () => `\x1b[38;5;141mpa3q\x1b[0m:\x1b[38;5;45m${this.#cwd}\x1b[0m $ `;
+    const banner = `\x1b[1mOrbit demo shell\x1b[0m — simulated Android toolbox. Type \x1b[38;5;45mhelp\x1b[0m.\r\n`;
+    setTimeout(() => dataCb(banner + prompt()), 50);
+    return {
+      write: (d) => {
+        for (let i = 0; i < d.length; i++) {
+          const ch = d[i];
+          if (d.startsWith("\x1b[A", i) || d.startsWith("\x1b[B", i)) {
+            const up = d[i + 2] === "A";
+            if (history.length) {
+              hIdx = Math.max(0, Math.min(history.length, hIdx + (up ? -1 : 1)));
+              const next = history[hIdx] ?? "";
+              dataCb("\r\x1b[K" + prompt() + next);
+              line = next;
+            }
+            i += 2;
+            continue;
+          }
+          if (ch === "\x1b") {
+            i += 2;
+            continue;
+          }
+          if (ch === "\r") {
+            dataCb("\r\n");
+            const cmd = line.trim();
+            line = "";
+            if (cmd) history.push(cmd);
+            hIdx = history.length;
+            if (cmd === "exit") {
+              dataCb("Session closed.\r\n");
+              exitCb();
+              return;
+            }
+            const out = this.#exec(cmd);
+            if (out) dataCb(out.replace(/\n/g, "\r\n") + (out.startsWith("\x1b[2J") ? "" : "\r\n"));
+            dataCb(prompt());
+          } else if (ch === "\x7f") {
+            if (line.length) {
+              line = line.slice(0, -1);
+              dataCb("\b \b");
+            }
+          } else if (ch === "\x03") {
+            line = "";
+            dataCb("^C\r\n" + prompt());
+          } else if (ch === "\x0c") {
+            dataCb("\x1b[2J\x1b[H" + prompt() + line);
+          } else if (ch >= " ") {
+            line += ch;
+            dataCb(ch);
+          }
+        }
+      },
+      resize: () => {},
+      onData: (cb) => (dataCb = cb as (d: string) => void),
+      onExit: (cb) => (exitCb = cb),
+      kill: () => {},
+    };
+  }
+
+  logcat(onLines: (lines: LogLine[]) => void): () => void {
+    let n = 0;
+    const pkgs = this.#pkgs.map((p) => p.name);
+    const make = (): LogLine => {
+      const [level, tag, tpl] = LOG_TEMPLATES[Math.random() < 0.5 ? Math.floor(Math.random() * 6) : Math.floor(Math.random() * LOG_TEMPLATES.length)];
+      const pkg = pkgs[Math.floor(Math.random() * pkgs.length)];
+      const now = new Date();
+      const time = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+      const pid = 1000 + Math.floor(Math.random() * 12000);
+      return makeLogLine({
+        time,
+        pid,
+        tid: pid + Math.floor(Math.random() * 40),
+        level,
+        tag,
+        message: tpl
+          .replace(/\{pkg\}/g, pkg)
+          .replace("{pid}", String(pid))
+          .replace(/\{uid\}/g, String(10000 + Math.floor(Math.random() * 400)))
+          .replace("{hex}", Math.floor(Math.random() * 0xffffff).toString(16))
+          .replace("{bat}", String(Math.round(this.#battery)))
+          .replace("{temp}", String(300 + Math.floor(Math.random() * 40)))
+          .replace("{temp2}", (31 + Math.random() * 6).toFixed(1))
+          .replace("{n}", String(++n)),
+      });
+    };
+    onLines(Array.from({ length: 300 }, make));
+    const t = setInterval(() => onLines(Array.from({ length: 1 + Math.floor(Math.random() * 7) }, make)), 160);
+    return () => clearInterval(t);
+  }
+
+  async packages(): Promise<AppPackage[]> {
+    await jitter(350);
+    return this.#pkgs.map((p) => ({ ...p }));
+  }
+
+  async packageDetails(name: string): Promise<PackageDetails> {
+    await jitter(200);
+    const h = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    return {
+      name,
+      versionName: `${(h % 20) + 1}.${(h >>> 3) % 30}.${(h >>> 7) % 100}`,
+      versionCode: String(100000 + (h % 900000)),
+      targetSdk: String(33 + (h % 4)),
+      minSdk: String(24 + (h % 6)),
+      firstInstall: "2026-01-14 09:12:44",
+      lastUpdate: "2026-12-09 22:41:02",
+      installer: name.startsWith("com.samsung") || name.startsWith("com.sec") ? "com.sec.android.app.samsungapps" : "com.android.vending",
+      dataDir: `/data/user/0/${name}`,
+      permissions: ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.FOREGROUND_SERVICE", ...(h % 2 ? ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"] : []), ...(h % 3 ? ["android.permission.ACCESS_FINE_LOCATION"] : [])],
+    };
+  }
+
+  async packageAction(name: string, action: PackageAction): Promise<string> {
+    await jitter(300);
+    const p = this.#pkgs.find((x) => x.name === name);
+    if (!p) throw new Error(`Unknown package: ${name}`);
+    switch (action) {
+      case "disable":
+        p.enabled = false;
+        return `Package ${name} new state: disabled-user`;
+      case "enable":
+        p.enabled = true;
+        return `Package ${name} new state: enabled`;
+      case "uninstall":
+        if (!p.system) this.#pkgs = this.#pkgs.filter((x) => x !== p);
+        else p.installed = false;
+        return "Success";
+      case "restore":
+        p.installed = true;
+        p.enabled = true;
+        return `Package ${name} installed for user: 0`;
+      case "launch":
+        return "Events injected: 1";
+      default:
+        return "Success";
+    }
+  }
+
+  async installApk(file: File, onProgress?: (p: Progress) => void): Promise<string> {
+    await this.#fakeTransfer(file.size, onProgress);
+    const name = `com.sideloaded.${file.name.replace(/\.apk$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
+    if (!this.#pkgs.some((p) => p.name === name)) this.#pkgs.push({ name, path: `/data/app/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10500 + this.#pkgs.length });
+    return "Success";
+  }
+
+  async #fakeTransfer(total: number, onProgress?: (p: Progress) => void) {
+    const steps = 18;
+    for (let i = 1; i <= steps; i++) {
+      await sleep(40 + Math.min(80, total / 4e6));
+      onProgress?.({ sent: Math.round((total * i) / steps), total });
+    }
+  }
+
+  async ls(path: string): Promise<FileEntry[]> {
+    await jitter(120);
+    const resolved = this.#resolve(path);
+    if (resolved === "/data" || resolved.startsWith("/data/")) throw new Error(`${path}: Permission denied`);
+    let n = this.#node(resolved);
+    if (n?.type === "link" && n.target) n = this.#node(n.target);
+    if (!n || n.type !== "dir") throw new Error(`${path}: No such directory`);
+    const base = resolved.endsWith("/") ? resolved : resolved + "/";
+    return [...n.children!.entries()].map(([name, v]) => ({ name, path: base + name, type: v.type, size: v.size, mtime: v.mtime, mode: v.type === "dir" ? 0o771 : 0o660 }));
+  }
+
+  async pull(path: string, onProgress?: (p: Progress) => void): Promise<Blob> {
+    const n = this.#node(this.#resolve(path));
+    if (!n || n.type !== "file") throw new Error("Not a file");
+    if (typeof n.content === "string") return new Blob([n.content], { type: "text/plain" });
+    if (n.content instanceof Blob) {
+      onProgress?.({ sent: n.content.size, total: n.content.size });
+      return n.content;
+    }
+    if (/\.(png|jpe?g|webp)$/i.test(path)) {
+      await this.#fakeTransfer(Math.min(n.size, 3e6), onProgress);
+      return generateImage(path);
+    }
+    await this.#fakeTransfer(Math.min(n.size, 4e6), onProgress);
+    return new Blob([`Orbit demo placeholder for ${path} (${n.size} bytes on the simulated device)\n`], { type: "text/plain" });
+  }
+
+  async push(dirPath: string, f: File, onProgress?: (p: Progress) => void) {
+    const n = this.#node(this.#resolve(dirPath));
+    const target = n?.type === "link" && n.target ? this.#node(n.target) : n;
+    if (!target?.children) throw new Error("Not a directory");
+    await this.#fakeTransfer(f.size, onProgress);
+    target.children.set(f.name, { type: "file", size: f.size, mtime: Date.now(), content: f });
+  }
+
+  async rm(path: string) {
+    await jitter(100);
+    const p = this.#resolve(path);
+    const parent = this.#node(p.slice(0, p.lastIndexOf("/")) || "/");
+    parent?.children?.delete(p.slice(p.lastIndexOf("/") + 1));
+  }
+
+  async mkdir(path: string) {
+    await jitter(100);
+    const p = this.#resolve(path);
+    const parent = this.#node(p.slice(0, p.lastIndexOf("/")) || "/");
+    if (!parent?.children) throw new Error("Parent folder does not exist");
+    parent.children.set(p.slice(p.lastIndexOf("/") + 1), dir({}, 0));
+  }
+
+  async rename(from: string, to: string) {
+    await jitter(100);
+    const a = this.#resolve(from);
+    const b = this.#resolve(to);
+    const pa = this.#node(a.slice(0, a.lastIndexOf("/")) || "/");
+    const pb = this.#node(b.slice(0, b.lastIndexOf("/")) || "/");
+    const node = pa?.children?.get(a.slice(a.lastIndexOf("/") + 1));
+    if (!node || !pb?.children) throw new Error("Rename failed");
+    pa!.children!.delete(a.slice(a.lastIndexOf("/") + 1));
+    pb.children.set(b.slice(b.lastIndexOf("/") + 1), node);
+  }
+
+  #screen: DemoScreen | null = null;
+  async screenshot(): Promise<Blob> {
+    const s = this.#screen ?? new DemoScreen(() => this.#battery);
+    if (!this.#screen) s.draw(performance.now());
+    return new Promise((r) => s.canvas.toBlob((b) => r(b!), "image/png"));
+  }
+
+  async reboot(mode: RebootMode) {
+    await jitter(300);
+    if (mode === "system") return;
+  }
+
+  async mirror(opts: MirrorOptions): Promise<MirrorSession> {
+    await jitter(500);
+    const screen = new DemoScreen(() => this.#battery);
+    this.#screen = screen;
+    screen.start();
+    if (opts.turnScreenOff) {
+      /* the physical panel would go dark; the mirror keeps rendering */
+    }
+    let resolveEnded!: () => void;
+    const ended = new Promise<void>((r) => (resolveEnded = r));
+    let lastFrames = 0;
+    let lastAt = performance.now();
+    let fps = 0;
+    const size = { width: screen.width, height: screen.height };
+    screen.onResize((w, h) => {
+      size.width = w;
+      size.height = h;
+    });
+    return {
+      canvas: screen.canvas,
+      size,
+      onResize: (cb) => screen.onResize(cb),
+      touch: (a, x, y) => screen.touch(a, x, y),
+      scroll: (_x, _y, _dx, dy) => screen.scroll(dy),
+      key: (k) => screen.key(k),
+      keycode: (code, action) => {
+        if (action === "down" && code === 67) screen.backspace();
+        if (action === "down" && code === 66) screen.text("");
+      },
+      text: (t) => screen.text(t),
+      rotate: () => screen.rotate(),
+      notifications: (open) => screen.setShade(open),
+      screenPower: (on) => (screen.state.screenOn = on),
+      setClipboard: (t) => screen.text(t),
+      snapshot: () => new Promise((r) => screen.canvas.toBlob((b) => r(b ?? undefined), "image/png")),
+      stats() {
+        const now = performance.now();
+        if (now - lastAt >= 900) {
+          fps = ((screen.frames - lastFrames) * 1000) / (now - lastAt);
+          lastFrames = screen.frames;
+          lastAt = now;
+        }
+        return { fps, frames: screen.frames, dropped: 0, width: size.width, height: size.height, codec: "Canvas · demo renderer" };
+      },
+      ended,
+      stop: async () => {
+        screen.stop();
+        if (this.#screen === screen) this.#screen = null;
+        resolveEnded();
+      },
+    };
+  }
+
+  async close() {
+    this.#disconnect();
+  }
+}
+
+async function generateImage(seed: string): Promise<Blob> {
+  const h = [...seed].reduce((a, c) => (a * 33 + c.charCodeAt(0)) >>> 0, 5381);
+  const c = new OffscreenCanvas(960, 720);
+  const ctx = c.getContext("2d")!;
+  const hue = h % 360;
+  const g = ctx.createLinearGradient(0, 0, 960, 720);
+  g.addColorStop(0, `hsl(${hue} 70% 55%)`);
+  g.addColorStop(1, `hsl(${(hue + 80) % 360} 70% 30%)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 960, 720);
+  for (let i = 0; i < 7; i++) {
+    const rx = ((h >> i) % 960) + 0.0;
+    const ry = ((h >> (i + 3)) % 720) + 0.0;
+    const rg = ctx.createRadialGradient(rx, ry, 0, rx, ry, 260);
+    rg.addColorStop(0, `hsla(${(hue + i * 40) % 360} 90% 75% / .55)`);
+    rg.addColorStop(1, "transparent");
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, 960, 720);
+  }
+  // mountains
+  ctx.fillStyle = "rgba(10,10,25,.55)";
+  ctx.beginPath();
+  ctx.moveTo(0, 720);
+  for (let x = 0; x <= 960; x += 40) ctx.lineTo(x, 520 - Math.abs(Math.sin((x + h) / 140)) * 180);
+  ctx.lineTo(960, 720);
+  ctx.fill();
+  return c.convertToBlob({ type: "image/png" });
+}
