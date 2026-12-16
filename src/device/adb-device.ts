@@ -87,6 +87,9 @@ export async function connectUsb(device: AdbDaemonWebUsbDevice): Promise<AdbDevi
     connection = await device.connect();
   } catch (e) {
     if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError) throw new DeviceBusyError();
+    // On Windows another program holding the device (adb.exe) already makes open() fail with
+    // "SecurityError: Access denied", before the library's claimInterface check is reached.
+    if (e instanceof DOMException && e.name === "SecurityError" && /access denied/i.test(e.message)) throw new DeviceBusyError();
     throw e;
   }
   const transport = await AdbDaemonTransport.authenticate({ serial: device.serial, connection, credentialStore });
@@ -189,7 +192,8 @@ export class AdbDeviceClient implements DeviceClient {
       verifiedBoot: p["ro.boot.verifiedbootstate"] || null,
       totalRamKb: parseMeminfo(s.mem ?? "").totalKb,
       cpuCores: Number((s.cpu ?? "").trim()) || 0,
-      rooted: (s.su ?? "").trim().length > 0,
+      // shell() appends stderr after stdout, i.e. into this last section; only count a real su path.
+      rooted: /\/su\s*$/m.test(s.su ?? ""),
     };
   }
 
@@ -435,7 +439,9 @@ export class AdbDeviceClient implements DeviceClient {
   }
 
   async rm(path: string) {
-    await this.adb.rm(path, { recursive: true, force: true });
+    // rm -f is silent on success; anything printed is a failure (permission denied, read-only fs).
+    const out = (await this.adb.rm(path, { recursive: true, force: true })).trim();
+    if (out) throw new Error(out.split("\n")[0]);
   }
   async mkdir(path: string) {
     const out = await this.shell(`mkdir -p ${shellQuote(path)}`);
