@@ -26,6 +26,7 @@ const pages: Record<Route, React.LazyExoticComponent<React.ComponentType>> = {
   performance: lazy(() => import("@/pages/Performance")),
   toolbox: lazy(() => import("@/pages/Toolbox")),
   settings: lazy(() => import("@/pages/Settings")),
+  backup: lazy(() => import("@/pages/Backup")),
 };
 
 // Warm the most-used chunks while the user is reading the first screen.

@@ -689,9 +689,26 @@ export class DemoDeviceClient implements DeviceClient {
 
   async installApk(file: File, onProgress?: (p: Progress) => void): Promise<string> {
     await this.#fakeTransfer(file.size, onProgress);
-    const name = `com.sideloaded.${file.name.replace(/\.apk$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
-    if (!this.#pkgs.some((p) => p.name === name)) this.#pkgs.push({ name, path: `/data/app/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10500 + this.#pkgs.length });
+    const name = (await this.#standInPackage(file)) ?? `com.sideloaded.${file.name.replace(/\.apk$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
+    this.#addInstalled(name);
     return "Success";
+  }
+
+  /** APKs this demo hands out (app backups) name their package; reinstalling one restores that package. */
+  async #standInPackage(file: File): Promise<string | undefined> {
+    if (file.size > 4096) return undefined;
+    const text = await file.text();
+    return /^Orbit demo stand-in for .*\(package ([\w.]+)\)/.exec(text)?.[1] ?? /^Orbit demo stand-in for \S*\/([A-Za-z][\w.]*)-\d+\/[^/\s]+\.apk/.exec(text)?.[1];
+  }
+
+  #addInstalled(name: string) {
+    const p = this.#pkgs.find((x) => x.name === name);
+    if (p) {
+      p.installed = true;
+      return;
+    }
+    this.#pkgs.push({ name, path: `/data/app/~~demo${this.#pkgs.length}==/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10500 + this.#pkgs.length });
+    this.#pkgs.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async #fakeTransfer(total: number, onProgress?: (p: Progress) => void) {
@@ -717,7 +734,9 @@ export class DemoDeviceClient implements DeviceClient {
     if (/\.apk$/i.test(path) && !this.#node(this.#resolve(path))) {
       // installed APKs live outside the simulated sdcard tree: hand back a small stand-in archive
       await this.#fakeTransfer(3e6, onProgress);
-      return new Blob([`Orbit demo stand-in for ${path}\n`], { type: "application/vnd.android.package-archive" });
+      const dir = path.slice(0, path.lastIndexOf("/") + 1);
+      const owner = this.#pkgs.find((p) => p.path.startsWith(dir));
+      return new Blob([`Orbit demo stand-in for ${path}${owner ? ` (package ${owner.name})` : ""}\n`], { type: "application/vnd.android.package-archive" });
     }
     const n = this.#node(this.#resolve(path));
     if (!n || n.type !== "file") throw new Error("Not a file");
@@ -754,6 +773,7 @@ export class DemoDeviceClient implements DeviceClient {
     const p = this.#resolve(path);
     const parent = this.#node(p.slice(0, p.lastIndexOf("/")) || "/");
     if (!parent?.children) throw new Error("Parent folder does not exist");
+    if (parent.children.get(p.slice(p.lastIndexOf("/") + 1))?.type === "dir") return; // like mkdir -p
     parent.children.set(p.slice(p.lastIndexOf("/") + 1), dir({}, 0));
   }
 
@@ -774,8 +794,8 @@ export class DemoDeviceClient implements DeviceClient {
     const total = files.reduce((a, f) => a + f.size, 0);
     await this.#fakeTransfer(total, onProgress);
     const base = files.find((f) => /base/i.test(f.name)) ?? files[0];
-    const name = `com.sideloaded.${base.name.replace(/\.(apk|apks|xapk|apkm)$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
-    if (!this.#pkgs.some((p) => p.name === name)) this.#pkgs.push({ name, path: `/data/app/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10500 + this.#pkgs.length });
+    const name = (await this.#standInPackage(base)) ?? `com.sideloaded.${base.name.replace(/\.(apk|apks|xapk|apkm)$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
+    this.#addInstalled(name);
     return `Success (${files.length} splits)`;
   }
 

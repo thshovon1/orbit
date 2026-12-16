@@ -1,4 +1,4 @@
-import { Activity, Boxes, Camera, Database, FolderOpen, LayoutDashboard, LayoutGrid, Plug, ScreenShare, ScrollText, Settings2, SlidersHorizontal, SquareTerminal, Wrench, Zap, type LucideIcon } from "lucide-react";
+import { Activity, ArchiveRestore, Boxes, Camera, Database, FolderOpen, LayoutDashboard, LayoutGrid, Plug, ScreenShare, ScrollText, Settings2, SlidersHorizontal, SquareTerminal, Wrench, Zap, type LucideIcon } from "lucide-react";
 import type { Route } from "@/app/store";
 
 export interface NavItem {
@@ -20,6 +20,7 @@ export const NAV: NavItem[] = [
   { route: "apps", label: "Apps", icon: Boxes, key: "5", desc: "App manager, debloater, permissions and APK installer", needsDevice: true, group: "Manage" },
   { route: "files", label: "Files", icon: FolderOpen, key: "6", desc: "Browse, upload, download and preview files", needsDevice: true, group: "Manage" },
   { route: "system", label: "System", icon: SlidersHorizontal, key: "7", desc: "Properties, settings database and hardware features", needsDevice: true, group: "Manage" },
+  { route: "backup", label: "Backup", icon: ArchiveRestore, key: "b", desc: "Back up and restore apps, settings and files", needsDevice: true, group: "Manage" },
   { route: "shell", label: "Shell", icon: SquareTerminal, key: "8", desc: "Interactive terminal on the device", needsDevice: true, group: "Develop" },
   { route: "logcat", label: "Logcat", icon: ScrollText, key: "9", desc: "Live, filterable system log", needsDevice: true, group: "Develop" },
   { route: "toolbox", label: "Toolbox", icon: Wrench, key: "0", desc: "Reboot modes, display, developer tweaks, wireless ADB", needsDevice: true, group: "Develop" },
