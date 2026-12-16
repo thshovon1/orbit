@@ -11,6 +11,7 @@ import {
   DefaultServerPath,
   ScrcpyControlMessageType,
   ScrcpyControlMessageTypeMap,
+  ScrcpyInstanceId,
   ScrcpyPointerId,
   ScrcpySetClipboardControlMessage,
 } from "@yume-chan/scrcpy";
@@ -576,7 +577,7 @@ export class AdbDeviceClient implements DeviceClient {
     // Keep video/audio/control at their defaults: the server prints the list and exits before
     // opening any socket, so `start` must be left waiting for one and then reject with the
     // output (with all three disabled it would resolve immediately with nothing to read).
-    const options = new AdbScrcpyOptionsLatest({ listCameras: true, logLevel: "info", tunnelForward: this.transport === "adb" } as never, { version: SCRCPY_VERSION });
+    const options = new AdbScrcpyOptionsLatest({ listCameras: true, logLevel: "info", scid: ScrcpyInstanceId.random(), tunnelForward: this.transport === "adb" } as never, { version: SCRCPY_VERSION });
     try {
       const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
       await client.close();
@@ -628,6 +629,9 @@ export class AdbDeviceClient implements DeviceClient {
         powerOffOnClose: false,
         clipboardAutosync: false,
         logLevel: "info",
+        // A per-session socket name, as scrcpy itself does, so a restart (new quality/camera) can't
+        // collide with the previous server that is still shutting down.
+        scid: ScrcpyInstanceId.random(),
         // through Google's adb server there's no page-side listener for reverse tunnels
         tunnelForward: this.transport === "adb",
         ...init,
