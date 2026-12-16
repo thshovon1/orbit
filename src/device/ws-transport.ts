@@ -26,6 +26,8 @@ export interface WsBytes {
   close(): void;
 }
 
+const HIGH_WATER = 4 * 1024 * 1024;
+
 export function openWsBytes(url: string, timeoutMs = 8000): Promise<WsBytes> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
@@ -83,8 +85,12 @@ export function openWsBytes(url: string, timeoutMs = 8000): Promise<WsBytes> {
       settled = true;
       clearTimeout(timer);
       const writable = new MaybeConsumable.WritableStream<Uint8Array>({
-        write: (chunk) => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(chunk.slice());
+        write: async (chunk) => {
+          if (ws.readyState !== WebSocket.OPEN) throw new Error("The Orbit bridge connection is closed.");
+          ws.send(chunk.slice());
+          // WebSocket.send never pushes back. Through the adb server there is no ADB-level flow
+          // control either, so a big push would otherwise queue the whole file in memory.
+          while (ws.bufferedAmount > HIGH_WATER && ws.readyState === WebSocket.OPEN) await new Promise((r) => setTimeout(r, 4));
         },
         close: () => ws.close(),
         abort: () => ws.close(),
