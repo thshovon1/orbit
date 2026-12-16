@@ -100,6 +100,18 @@ electron/
 src/device/adb-server.ts   Tango AdbServerClient over the bridge (adb server engine, pairing)
 ```
 
+## Tests
+
+End-to-end suites in `tests/e2e/` drive the real build against the demo device and demo bootloader. They are plain Node scripts on Playwright (not a project dependency: `npm install -g playwright && npx playwright install chromium`, or have it on `NODE_PATH`).
+
+```bash
+npm run test:e2e                  # web: builds, serves dist/ with vite preview on :4306, runs Chromium
+npm run test:desktop              # desktop: builds, launches the Electron app from source
+xvfb-run -a npm run test:desktop  # Linux without a display
+```
+
+Each step prints `PASS`/`FAIL`; any failed step or console error makes the run exit non-zero. Screenshots go to `tests/e2e/.out/`. Fixtures (boot image, `.xapk` bundle, factory zip) are generated into a temp folder by `tests/e2e/fixtures.cjs`. Options: `ORBIT_E2E_PORT` (preview port), `ORBIT_E2E_ONLY=<regex>` (run matching steps), `ORBIT_E2E_HEADED=1` (web), `ORBIT_E2E_ADB=1` (desktop: also download Google platform-tools and start/stop a real adb server on port 5037; needs network). CI runs both suites on every push and pull request to `main` (`.github/workflows/e2e.yml`).
+
 ## Architecture
 
 ```

@@ -1,0 +1,66 @@
+# End-to-end tests: the web app in Chromium (vite preview) and the Electron desktop app
+# under Xvfb, both against Orbit's simulated demo device and demo bootloader.
+# Screenshots are uploaded as the "e2e-screenshots" artifact when a run fails.
+name: E2E tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLAYWRIGHT_VERSION: 1.63.0
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Playwright is not a project dependency: install it globally (the suites find it via `npm root -g`).
+      - name: Install Playwright and Chromium
+        run: |
+          npm install -g "playwright@${PLAYWRIGHT_VERSION}"
+          playwright install --with-deps chromium
+          command -v xvfb-run || sudo apt-get install -y xvfb
+
+      # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's sandbox needs.
+      - name: Allow the Electron sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Type check
+        run: npx tsc -p . --noEmit
+
+      - name: Web suite
+        run: npm run test:e2e
+
+      - name: Desktop suite
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a npm run test:desktop
+
+      - name: Upload screenshots
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: tests/e2e/.out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

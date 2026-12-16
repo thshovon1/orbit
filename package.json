@@ -13,6 +13,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
+    "test:e2e": "vite build && node tests/e2e/web.spec.cjs",
+    "test:desktop": "vite build && node tests/e2e/desktop.spec.cjs",
     "desktop": "vite build && electron .",
     "dist:win": "node scripts/build-win.mjs",
     "dist:linux": "vite build && electron-builder --linux dir",
