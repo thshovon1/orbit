@@ -52,7 +52,7 @@ export function applyTheme(theme: Theme, accent: Accent) {
 }
 
 /* ------------------------------ routing ------------------------------ */
-export const ROUTES = ["overview", "mirror", "camera", "apps", "files", "shell", "logcat", "performance", "system", "toolbox", "fastboot", "drivers", "catalog", "settings"] as const;
+export const ROUTES = ["overview", "mirror", "camera", "apps", "files", "shell", "logcat", "performance", "system", "toolbox", "fastboot", "drivers", "catalog", "settings", "backup"] as const;
 export type Route = (typeof ROUTES)[number];
 
 function routeFromHash(): Route {
