@@ -1,12 +1,21 @@
-# Builds the Windows installer on a real Windows machine and attaches it to the run
-# (Actions → "Windows installer" → the run → Artifacts → Orbit-Setup-windows-x64).
+# Builds the Windows installer on a real Windows machine.
+#
+# Every push to main: the installer is attached to the run
+#   (Actions → "Windows installer" → the run → Artifacts → Orbit-Setup-windows-x64).
+# To publish a GitHub release: Actions → "Windows installer" → Run workflow → tick
+#   "Publish a GitHub release". It builds, then creates release v<package.json version>
+#   with the installer and its checksum, using docs/releases/v<version>.md as the notes.
 name: Windows installer
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub release with the installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +24,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +33,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install dependencies
         run: npm ci
@@ -47,3 +65,35 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 90
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Orbit-Setup-windows-x64
+          path: out
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          notes="docs/releases/${tag}.md"
+          ls -l out
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag exists: replacing its installer files"
+            gh release upload "$tag" out/* --clobber
+          else
+            if [ -f "$notes" ]; then notes_args=(--notes-file "$notes"); else notes_args=(--generate-notes); fi
+            gh release create "$tag" out/* --target "$GITHUB_SHA" --title "Orbit ${VERSION} for Windows" "${notes_args[@]}"
+          fi
+          echo "### Released [$tag](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"

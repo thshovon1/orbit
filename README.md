@@ -77,7 +77,7 @@ The same UI ships as a native Windows app (Electron) with what a browser can't d
 
 Download `Orbit-Setup-<version>-x64.exe` and run it. It installs per user to `%LOCALAPPDATA%\Programs\Orbit` (no admin), adds Start menu and desktop shortcuts, and registers an uninstaller in Settings → Apps. Silent install: `Orbit-Setup.exe /S`. Needs 64-bit Windows 10 or 11. The installer isn't code-signed yet, so SmartScreen shows "Windows protected your PC": choose **More info → Run anyway**.
 
-Every push to `main` also builds the installer on Windows with GitHub Actions: open **Actions → Windows installer**, pick the latest run, and download **Orbit-Setup-windows-x64** under Artifacts.
+Every push to `main` also builds the installer on Windows with GitHub Actions: open **Actions → Windows installer**, pick the latest run, and download **Orbit-Setup-windows-x64** under Artifacts. To publish a release, use **Actions → Windows installer → Run workflow** with **Publish a GitHub release** ticked: it builds on Windows and creates release `v<version>` with the installer, its checksum and the notes in `docs/releases/`.
 
 Build it yourself (on Windows, Linux or macOS; needs [NSIS 3](https://nsis.sourceforge.io) on PATH: `winget install NSIS.NSIS` or `apt install nsis`):
 
