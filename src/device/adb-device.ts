@@ -109,7 +109,7 @@ export async function connectTcp(bridge: string, host: string, port = 5555): Pro
 }
 
 const SCRCPY_VERSION = "3.3.3";
-const serverPushedFor = new WeakSet<Adb>();
+let serverBytes: Promise<Uint8Array> | undefined;
 
 const enc = new TextEncoder();
 
@@ -554,12 +554,20 @@ export class AdbDeviceClient implements DeviceClient {
       .sort();
   }
 
+  /**
+   * Push before every start: with the default `cleanup` the server unlinks its own jar as soon
+   * as it runs, so a second session on the same connection would find nothing to launch.
+   */
   async #pushServer() {
-    if (serverPushedFor.has(this.adb)) return;
-    const server = await fetch(`${import.meta.env.BASE_URL}scrcpy-server`);
-    if (!server.ok || !server.body) throw new Error("Could not load the bundled scrcpy server.");
-    await AdbScrcpyClient.pushServer(this.adb, server.body as never);
-    serverPushedFor.add(this.adb);
+    serverBytes ??= fetch(`${import.meta.env.BASE_URL}scrcpy-server`).then(async (r) => {
+      if (!r.ok) throw new Error("Could not load the bundled scrcpy server.");
+      return new Uint8Array(await r.arrayBuffer());
+    });
+    const bytes = await serverBytes.catch((e) => {
+      serverBytes = undefined;
+      throw e;
+    });
+    await AdbScrcpyClient.pushServer(this.adb, new Blob([bytes as BlobPart]).stream() as never);
   }
 
   async listCameras(): Promise<CameraInfo[]> {
