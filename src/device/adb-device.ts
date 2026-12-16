@@ -9,7 +9,10 @@ import {
   AndroidMotionEventAction,
   AndroidScreenPowerMode,
   DefaultServerPath,
+  ScrcpyControlMessageType,
+  ScrcpyControlMessageTypeMap,
   ScrcpyPointerId,
+  ScrcpySetClipboardControlMessage,
 } from "@yume-chan/scrcpy";
 import { BitmapVideoFrameRenderer, WebCodecsVideoDecoder, WebGLVideoFrameRenderer } from "@yume-chan/scrcpy-decoder-webcodecs";
 import { AudioPlayer, audioDecoderSupported, pumpAudio } from "./audio";
@@ -237,8 +240,10 @@ export class AdbDeviceClient implements DeviceClient {
     const sp = this.adb.subprocess.shellProtocol;
     const proc = sp?.isSupported ? await sp.pty({ terminalType: "xterm-256color" }) : await this.adb.subprocess.noneProtocol.pty();
     const writer = proc.input.getWriter();
-    let dataCb: (d: Uint8Array) => void = () => {};
-    let exitCb: () => void = () => {};
+    // Output that arrives before onData is attached (the first prompt) is buffered, not dropped.
+    let dataCb: ((d: Uint8Array) => void) | undefined;
+    let exitCb: (() => void) | undefined;
+    let exited = false;
     const pending: Uint8Array[] = [];
     (async () => {
       const reader = proc.output.getReader();
@@ -252,7 +257,8 @@ export class AdbDeviceClient implements DeviceClient {
       } catch {
         /* closed */
       }
-      exitCb();
+      exited = true;
+      exitCb?.();
     })();
     return {
       write: (d) => void writer.write(enc.encode(d)).catch(() => {}),
@@ -263,7 +269,10 @@ export class AdbDeviceClient implements DeviceClient {
         dataCb = cb as (d: Uint8Array) => void;
         pending.splice(0).forEach((c) => cb(c));
       },
-      onExit: (cb) => (exitCb = cb),
+      onExit: (cb) => {
+        exitCb = cb;
+        if (exited) cb();
+      },
       kill: () => void Promise.resolve(proc.kill()).catch(() => {}),
     };
   }
@@ -550,13 +559,18 @@ export class AdbDeviceClient implements DeviceClient {
   async listCameras(): Promise<CameraInfo[]> {
     if (this.#sdk && this.#sdk < 31) throw new Error("Camera streaming needs Android 12 or newer.");
     await this.#pushServer();
-    const options = new AdbScrcpyOptionsLatest({ listCameras: true, video: false, audio: false, control: false, logLevel: "info", tunnelForward: this.transport === "adb" } as never, { version: SCRCPY_VERSION });
+    // Keep video/audio/control at their defaults: the server prints the list and exits before
+    // opening any socket, so `start` must be left waiting for one and then reject with the
+    // output (with all three disabled it would resolve immediately with nothing to read).
+    const options = new AdbScrcpyOptionsLatest({ listCameras: true, logLevel: "info", tunnelForward: this.transport === "adb" } as never, { version: SCRCPY_VERSION });
     try {
       const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
       await client.close();
       return [];
     } catch (e) {
       if (e instanceof AdbScrcpyExitedError) {
+        // `output` keeps filling for a moment after the exit is noticed.
+        await new Promise((r) => setTimeout(r, 150));
         const cams = e.output.map(parseCameraLine).filter((c): c is CameraInfo => !!c);
         if (!cams.length && e.output.some((l) => /ERROR/.test(l))) throw new Error(e.output.filter((l) => /ERROR|Exception/.test(l)).join(" ").slice(0, 300));
         return cams;
@@ -609,6 +623,19 @@ export class AdbDeviceClient implements DeviceClient {
       { version: SCRCPY_VERSION },
     );
     const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
+    // The server's stdout must be read or it can stall once its buffer fills.
+    void client.output
+      .pipeTo(new WritableStream({ write: (line) => void (/ERROR|WARN/.test(line) && console.warn(line)) }) as never)
+      .catch(() => {});
+    try {
+      return await this.#wireStream(client, options, audio, audioCodec, wantAudio, label);
+    } catch (e) {
+      await client.close().catch(() => {});
+      throw e;
+    }
+  }
+
+  async #wireStream(client: AdbScrcpyClient<AdbScrcpyOptionsLatest<boolean>>, options: AdbScrcpyOptionsLatest<boolean>, audio: boolean, audioCodec: "opus" | "raw", wantAudio: boolean, label: string) {
     const video = await client.videoStream;
     if (!video) throw new Error("The scrcpy server did not open a video stream.");
     const renderer = WebGLVideoFrameRenderer.isSupported ? new WebGLVideoFrameRenderer(undefined, true) : new BitmapVideoFrameRenderer();
@@ -663,17 +690,18 @@ export class AdbDeviceClient implements DeviceClient {
         }
       },
     };
-    return { client, session };
+    return { client, session, options };
   }
 
   async mirror(opts: MirrorOptions): Promise<MirrorSession> {
-    const { client, session } = await this.#startStream(
+    const { client, session, options } = await this.#startStream(
       { control: true, maxSize: opts.maxSize, videoBitRate: opts.bitRate, maxFps: opts.maxFps },
       !!opts.audio,
       "Screen",
     );
     const size = session.size;
     const controller = client.controller!;
+    const clipboardType = new ScrcpyControlMessageTypeMap(options).get(ScrcpyControlMessageType.SetClipboard);
     if (opts.turnScreenOff) void controller.setScreenPowerMode(AndroidScreenPowerMode.Off);
 
     const keyMap: Record<NavKey, number> = {
@@ -726,7 +754,12 @@ export class AdbDeviceClient implements DeviceClient {
       rotate: () => void controller.rotateDevice().catch(() => {}),
       notifications: (open) => void (open ? controller.expandNotificationPanel() : controller.collapseNotificationPanel()).catch(() => {}),
       screenPower: (on) => void controller.setScreenPowerMode(on ? AndroidScreenPowerMode.Normal : AndroidScreenPowerMode.Off).catch(() => {}),
-      setClipboard: (content) => void controller.setClipboard({ sequence: 0n, paste: true, content }).catch(() => {}),
+      // `controller.setClipboard` needs the ack handler that only exists with clipboardAutosync on
+      // (it throws otherwise), so send the un-acknowledged (sequence 0) message directly.
+      setClipboard: (content) =>
+        void controller
+          .write(ScrcpySetClipboardControlMessage.serialize({ type: clipboardType, sequence: 0n, paste: true, content }))
+          .catch(() => {}),
     };
   }
 
