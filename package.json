@@ -2,7 +2,7 @@
   "name": "orbit-device-studio",
   "productName": "Orbit",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Orbit \u2014 Android device studio: mirror, webcam, apps, files, shell, logcat, fastboot and drivers.",
   "author": "Orbit contributors",
   "license": "MIT",
