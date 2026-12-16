@@ -30,14 +30,18 @@ const FB_FILTER = { classCode: 0xff, subclassCode: 0x42, protocolCode: 0x03 };
 const isFastbootDevice = (d: USBDevice) =>
   d.configurations.some((c) => c.interfaces.some((i) => i.alternates.some((a) => a.interfaceClass === 0xff && a.interfaceSubclass === 0x42 && a.interfaceProtocol === 0x03)));
 
-/** `getvar:all` INFO lines → map. Keys may contain colons (`partition-size:boot_a`). */
+/**
+ * `getvar:all` INFO lines → map. Keys may contain colons (`partition-size:boot_a`).
+ * Bootloaders differ: some send `name: value`, fastbootd and most others `name:value`.
+ */
 export function parseGetvarAll(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const raw of text.split("\n")) {
     const line = raw.replace(/^\(bootloader\)\s*/, "").trim();
-    const i = line.lastIndexOf(": ");
+    const spaced = line.lastIndexOf(": ");
+    const i = spaced > 0 ? spaced : line.lastIndexOf(":");
     if (i <= 0) continue;
-    out[line.slice(0, i).trim()] = line.slice(i + 2).trim();
+    out[line.slice(0, i).trim()] = line.slice(i + (spaced > 0 ? 2 : 1)).trim();
   }
   return out;
 }
