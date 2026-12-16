@@ -8,6 +8,9 @@
 | fflate | MIT | Unzipping and packing APK bundles |
 | Google USB Driver (not bundled) | Android SDK License | Downloaded by the user's PowerShell script from dl.google.com |
 | Google Play supported devices list (`public/data/devices.tsv`) | Public list published by Google | Device catalog data, reformatted |
+| Electron (desktop app) | MIT | Desktop runtime; bundles Chromium (BSD-3-Clause and others, see `LICENSES.chromium.html` in the install folder) |
+| Google platform-tools (not bundled) | Android SDK License | Downloaded on request by the desktop app from dl.google.com |
+| NSIS (build tool) | zlib/libpng | Builds the Windows installer |
 | React, React DOM | MIT | UI |
 | Motion | MIT | Animation |
 | Zustand | MIT | State |

@@ -27,7 +27,7 @@ export default function Overview() {
               <Badge tone="emerald" dot>
                 Online
               </Badge>
-              <Badge tone="neutral">{client.transport === "demo" ? "Demo device" : client.transport === "tcp" ? "Wi-Fi · ADB" : "USB · ADB"}</Badge>
+              <Badge tone="neutral">{client.transport === "demo" ? "Demo device" : client.transport === "tcp" ? "Wi-Fi · ADB" : client.transport === "adb" ? "adb server" : "USB · ADB"}</Badge>
               {info?.rooted && <Badge tone="amber">Rooted</Badge>}
             </div>
             {info ? (

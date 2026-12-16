@@ -1,4 +1,4 @@
-export type TransportKind = "usb" | "tcp" | "demo";
+export type TransportKind = "usb" | "tcp" | "adb" | "demo";
 
 export interface DeviceInfo {
   manufacturer: string;

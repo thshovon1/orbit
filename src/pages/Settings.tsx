@@ -1,4 +1,6 @@
-import { Check, ExternalLink, Keyboard, Lock, Palette, ShieldCheck, Trash2, Zap } from "lucide-react";
+import { Check, ExternalLink, FolderOpen, Keyboard, Laptop, Lock, Palette, ShieldCheck, Trash2, Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { native, nativeInfo, type NativeInfo } from "@/native";
 import { useSettings, toast, type Accent, type Theme } from "@/app/store";
 import { Logo } from "@/shell/Chrome";
 import { NAV } from "@/shell/nav";
@@ -109,7 +111,37 @@ export default function Settings() {
           </Button>
         </div>
       </Card>
+      {native && <DesktopCard />}
     </div>
+  );
+}
+
+function DesktopCard() {
+  const [info, setInfo] = useState<NativeInfo | null>(null);
+  useEffect(() => void nativeInfo().then(setInfo), []);
+  const os = { win32: "Windows", darwin: "macOS", linux: "Linux" }[info?.platform ?? ""] ?? info?.platform;
+  return (
+    <Card>
+      <CardHeader icon={<Laptop />} title="Desktop app" subtitle={info ? `Orbit ${info.version} for ${os} (${info.arch})` : "…"} />
+      <div className="flex flex-col gap-3 px-5 pb-5 text-sm">
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-xl bg-panel-2 px-3 py-2">
+            <div className="text-faint">Engine</div>
+            <div className="font-medium">Chromium {info?.chrome.split(".")[0]} · Electron {info?.electron.split(".")[0]}</div>
+          </div>
+          <div className="rounded-xl bg-panel-2 px-3 py-2">
+            <div className="text-faint">Local relay</div>
+            <div className="font-medium">{info?.bridgeUrl ? `127.0.0.1:${new URL(info.bridgeUrl).port}` : "not running"}</div>
+          </div>
+        </div>
+        <p className="text-xs text-muted">Shortcuts: F11 full screen, Ctrl + / Ctrl − zoom, Ctrl 0 reset zoom.</p>
+        <div>
+          <Button variant="outline" icon={<FolderOpen className="size-4" />} onClick={() => void native!.showFolder("userData")}>
+            Open Orbit's data folder
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }
 

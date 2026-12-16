@@ -63,6 +63,41 @@ curl -o /tmp/supported_devices.csv https://storage.googleapis.com/play_public/su
 node scripts/build-device-db.mjs /tmp/supported_devices.csv
 ```
 
+## Desktop app (Windows)
+
+The same UI ships as a native Windows app (Electron) with what a browser can't do:
+
+| | Browser | Desktop app |
+|---|---|---|
+| USB (ADB, fastboot) | WebUSB, needs a WinUSB driver | Same, plus Google's **adb server** for phones on vendor drivers (Samsung, Xiaomi …) |
+| Windows drivers | Generated PowerShell script | **Windows USB drivers** card: lists every Android interface and its driver, installs Google's USB driver (SHA-256 checked, one UAC prompt), opens Device Manager |
+| Platform-tools | Not needed | Downloads Google's platform-tools on request (checksum from Google's SDK index), start/stop the server |
+| Wi-Fi ADB | Needs `orbit-bridge.mjs` running | Built in. Adds Android 11+ **pairing codes** |
+| Window | Browser tab or PWA | Native caption buttons over the top bar, remembered size, single instance, F11 full screen, Ctrl ± zoom |
+
+Download `Orbit-Setup-<version>-x64.exe` and run it. It installs per user to `%LOCALAPPDATA%\Programs\Orbit` (no admin), adds Start menu and desktop shortcuts, and registers an uninstaller in Settings → Apps. Silent install: `Orbit-Setup.exe /S`. Needs 64-bit Windows 10 or 11. The installer isn't code-signed yet, so SmartScreen shows "Windows protected your PC": choose **More info → Run anyway**.
+
+Build it (on Windows, Linux or macOS; needs [NSIS 3](https://nsis.sourceforge.io) on PATH: `winget install NSIS.NSIS` or `apt install nsis`):
+
+```bash
+npm install
+npm run dist:win     # release/Orbit-Setup-<version>-x64.exe (+ .sha256)
+npm run desktop      # run the desktop app from source
+```
+
+`electron-builder` packages the app (`release/win-unpacked`), then `build/installer.nsi` makes the installer. The NSIS script writes its uninstaller at install time, so no Wine is needed on Linux/macOS. `npm run icons` regenerates the icon and installer artwork from `public/icon.svg`.
+
+```
+electron/
+  main.mjs        Window, app:// protocol (secure origin for WebUSB/WebCodecs), USB chooser → in-app picker,
+                  CSP, in-process bridge, IPC
+  preload.cjs     window.orbitNative (typed in src/native.ts)
+  adb-tools.mjs   Find / download (verified) / start / stop Google's adb
+  drivers.mjs     Windows PnP device listing and Google USB driver install via pnputil
+  util.mjs        Verified downloads, zip extraction, PowerShell runner
+src/device/adb-server.ts   Tango AdbServerClient over the bridge (adb server engine, pairing)
+```
+
 ## Architecture
 
 ```
@@ -95,8 +130,9 @@ Performance choices:
 
 - **Not tested against physical hardware yet.** The real-device code (ADB, scrcpy mirror/camera/audio, fastboot, wireless bridge) is written against the Tango ADB 2.x, scrcpy 3.3.3 and android-fastboot APIs and type-checks cleanly. Every page has been exercised end-to-end in Chromium against the demo device and demo bootloader, and the bridge has been tested against a TCP echo server. Expect fixes on first contact with real phones.
 - **Webcam** is not a system camera driver: a browser can't register one. Share the clean-feed window into a meeting, or capture it in OBS and use OBS Virtual Camera.
-- **Windows drivers** are installed by a generated PowerShell script you run, not from the browser. Samsung's own driver isn't WinUSB-based, so WebUSB can't use it; Zadig fixes that (the Drivers page explains).
-- **Wireless ADB** needs the bridge (one `node` command). Android 11+ pairing-code "Wireless debugging" is not supported yet; use the USB → tcpip hand-off.
+- **Windows drivers:** in the browser, by a generated PowerShell script you run; in the desktop app, with one click (and a UAC prompt). Google's driver only matches some devices; vendor drivers work through the adb server engine. Samsung's own driver isn't WinUSB-based, so WebUSB can't use it; Zadig fixes that (the Drivers page explains).
+- **Wireless ADB** in the browser needs the bridge (one `node` command) and the USB → tcpip hand-off. The desktop app has the bridge built in and also does Android 11+ pairing codes (through Google's adb server).
+- **Desktop app:** built and tested on Linux with the same packaged files (all desktop flows pass under Xvfb, including downloading and running Google's adb), but **not yet run on Windows itself**. The Windows-only parts (driver listing and install via PowerShell/pnputil, the caption-button overlay, the installer) are unverified there. Not code-signed, no auto-update yet, x64 only.
 - Qualcomm EDL, MediaTek BROM and Samsung Download (Odin) flashing are detected and explained, not performed.
 
 See `THIRD_PARTY_NOTICES.md` for licenses of bundled components.

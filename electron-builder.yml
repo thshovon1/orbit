@@ -1,0 +1,31 @@
+# Orbit desktop builds. Windows: npm run dist:win  ->  release/Orbit-Setup-<version>-x64.exe
+# electron-builder packages the app (release/win-unpacked); build/installer.nsi makes the installer
+# (scripts/build-win.mjs), which avoids electron-builder's Wine-based uninstaller step on Linux/macOS.
+appId: dev.orbit.studio
+productName: Orbit
+copyright: Copyright © 2026 Orbit contributors
+directories:
+  output: release
+  buildResources: build
+# The UI is pre-bundled by Vite into dist/, so the app needs no node_modules at runtime.
+files:
+  - package.json
+  - electron/**
+  - dist/**
+  - "!dist/sw.js"
+asar: true
+electronLanguages: [en-US]
+compression: maximum
+publish: null
+win:
+  target:
+    - target: dir
+      arch: [x64]
+  icon: build/icon.ico
+  executableName: Orbit
+  legalTrademarks: Orbit
+linux:
+  target: [dir]
+  icon: build/icon.png
+  category: Development
+  executableName: orbit

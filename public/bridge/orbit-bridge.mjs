@@ -15,17 +15,8 @@ import { createServer } from "node:http";
 import { connect, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { createHash, randomBytes } from "node:crypto";
+import { pathToFileURL } from "node:url";
 
-const args = process.argv.slice(2);
-const flag = (n) => args.includes(n);
-const opt = (n, d) => {
-  const i = args.indexOf(n);
-  return i >= 0 && args[i + 1] ? args[i + 1] : d;
-};
-const PORT = Number(opt("--port", 15037));
-const HOST = opt("--listen", "127.0.0.1");
-const ANY_HOST = flag("--any-host");
-const TOKEN = opt("--token", randomBytes(9).toString("base64url"));
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 function isPrivate(ip) {
@@ -44,6 +35,12 @@ function frame(opcode, payload) {
   return Buffer.concat([head, payload]);
 }
 
+/**
+ * Start a bridge. Used by the CLI below and, in-process, by the Orbit desktop app.
+ * Resolves once listening, with the URL to hand to Orbit.
+ */
+export function startBridge({ port = 15037, listen = "127.0.0.1", anyHost = false, token = randomBytes(18).toString("base64url"), log = () => {} } = {}) {
+const PORT = port, HOST = listen, ANY_HOST = anyHost, TOKEN = token;
 const server = createServer((_req, res) => {
   res.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" });
   res.end("Orbit Bridge is running. Paste the ws:// URL printed in the terminal into Orbit.\n");
@@ -151,10 +148,33 @@ server.on("upgrade", async (req, socket) => {
   socket.on("error", () => tcp.destroy());
 });
 
-const log = (s) => console.log(`[${new Date().toLocaleTimeString()}] ${s}`);
-server.listen(PORT, HOST, () => {
-  console.log("\n  Orbit Bridge ready\n");
-  console.log(`  Bridge URL:  ws://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}/?token=${TOKEN}`);
-  console.log(`  Relays to:   ${ANY_HOST ? "any host" : "private-network devices only"}`);
-  console.log("\n  Paste the Bridge URL into Orbit → Toolbox → Wireless. Ctrl+C to stop.\n");
+return new Promise((resolve, reject) => {
+  server.once("error", reject);
+  server.listen(PORT, HOST, () => {
+    const actual = server.address().port;
+    resolve({ url: `ws://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${actual}/?token=${TOKEN}`, port: actual, close: () => server.close() });
+  });
 });
+}
+
+// CLI: node orbit-bridge.mjs [--port 15037] [--listen 127.0.0.1] [--token x] [--any-host]
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  const opt = (n, d) => {
+    const i = args.indexOf(n);
+    return i >= 0 && args[i + 1] ? args[i + 1] : d;
+  };
+  const anyHost = args.includes("--any-host");
+  const log = (s) => console.log(`[${new Date().toLocaleTimeString()}] ${s}`);
+  startBridge({ port: Number(opt("--port", 15037)), listen: opt("--listen", "127.0.0.1"), token: opt("--token", randomBytes(9).toString("base64url")), anyHost, log })
+    .then(({ url }) => {
+      console.log("\n  Orbit Bridge ready\n");
+      console.log(`  Bridge URL:  ${url}`);
+      console.log(`  Relays to:   ${anyHost ? "any host" : "private-network devices only"}`);
+      console.log("\n  Paste the Bridge URL into Orbit → Toolbox → Wireless. Ctrl+C to stop.\n");
+    })
+    .catch((e) => {
+      console.error(`Orbit Bridge couldn't start: ${e.message}`);
+      process.exit(1);
+    });
+}

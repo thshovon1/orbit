@@ -1,7 +1,8 @@
 import { motion } from "motion/react";
-import { ArrowRight, Boxes, Camera, Check, Database, FolderOpen, Gauge, Lock, Plug, ScreenShare, ShieldCheck, Smartphone, Sparkles, SquareTerminal, Usb, Wifi, Zap } from "lucide-react";
+import { ArrowRight, Boxes, Camera, Check, Database, FolderOpen, Gauge, Lock, Plug, ScreenShare, ShieldCheck, Smartphone, Server, Sparkles, SquareTerminal, Usb, Wifi, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { connectDemo, connectUsbDevice, listKnownDevices } from "@/app/connect";
+import { connectAdbServer, connectDemo, connectUsbDevice, listKnownDevices } from "@/app/connect";
+import { isDesktop } from "@/native";
 import { useApp } from "@/app/store";
 import { Badge, Button, Card, cx, Dialog } from "@/ui/kit";
 import { WirelessConnect } from "./Wireless";
@@ -38,16 +39,15 @@ export function Welcome() {
       <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_.9fr]">
         <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
           <Badge tone="accent" className="mb-5">
-            <Zap className="size-3" /> Zero install · zero drivers on macOS, Linux & ChromeOS
+            <Zap className="size-3" /> {isDesktop ? "Orbit for desktop · drivers, adb and Wi-Fi built in" : "Zero install · zero drivers on macOS, Linux & ChromeOS"}
           </Badge>
           <h2 className="text-[clamp(36px,5.4vw,64px)] leading-[1.02] font-semibold tracking-[-0.035em]">
             <span className="text-gradient">Your Android,</span>
             <br />
-            <span className="text-fg">in a browser tab.</span>
+            <span className="text-fg">{isDesktop ? "on your desktop." : "in a browser tab."}</span>
           </h2>
           <p className="mt-5 max-w-xl text-[16px] leading-relaxed text-muted">
-            Orbit speaks ADB and fastboot directly over WebUSB. Mirror with sound, turn the phone into a 4K webcam, debloat, flash firmware, move files, read logs and open a shell. Nothing to install
-            and no background service. Your data stays on the cable.
+            {isDesktop ? "Orbit speaks ADB and fastboot directly over USB, or through Google's adb server when a vendor driver needs it." : "Orbit speaks ADB and fastboot directly over WebUSB."} Mirror with sound, turn the phone into a 4K webcam, debloat, flash firmware, move files, read logs and open a shell. {isDesktop ? "" : "Nothing to install and no background service. "}Your data stays on the cable.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button variant="primary" size="lg" onClick={() => connectUsbDevice()} loading={connecting?.stage === "picking" || connecting?.stage === "authorizing"} icon={<Usb className="size-[18px]" />} disabled={!supported}>
@@ -61,6 +61,11 @@ export function Welcome() {
             <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => setWifi(true)}>
               <Wifi className="size-4 text-accent" /> Connect over Wi-Fi
             </button>
+            {isDesktop && (
+              <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => void connectAdbServer()}>
+                <Server className="size-4 text-accent" /> Use adb server
+              </button>
+            )}
             <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => navigate("fastboot")}>
               <Zap className="size-4 text-accent" /> Phone in fastboot mode
             </button>
@@ -73,7 +78,7 @@ export function Welcome() {
               <div className="mb-1 flex items-center gap-2 text-lg font-semibold">
                 <Wifi className="size-5 text-accent" /> Connect over Wi-Fi
               </div>
-              <p className="mb-4 text-sm text-muted">Wireless ADB through Orbit Bridge, a 200-line local relay.</p>
+              <p className="mb-4 text-sm text-muted">{isDesktop ? "Pair with a code on Android 11+, or connect to a phone already in adb tcpip mode." : "Wireless ADB through Orbit Bridge, a 200-line local relay."}</p>
               <WirelessConnect compact onConnected={() => setWifi(false)} />
             </div>
           </Dialog>

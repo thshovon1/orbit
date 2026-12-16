@@ -3,6 +3,8 @@ import { lazy, Suspense, useEffect } from "react";
 import { applyTheme, useApp, useSettings, type Route } from "@/app/store";
 import { BottomNav, Sidebar, Toaster, Topbar } from "@/shell/Chrome";
 import { CommandPalette } from "@/shell/Palette";
+import { NativeUsbPicker } from "@/shell/NativeUsbPicker";
+import { isDesktop } from "@/native";
 import { NAV } from "@/shell/nav";
 import { Welcome } from "@/shell/Welcome";
 import { ConfirmHost, Skeleton } from "@/ui/kit";
@@ -95,6 +97,7 @@ export default function App() {
       <BottomNav />
       <CommandPalette />
       <ConfirmHost />
+      {isDesktop && <NativeUsbPicker />}
       <Toaster />
     </div>
   );

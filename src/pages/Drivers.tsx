@@ -21,6 +21,8 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { connectUsbDevice } from "@/app/connect";
 import { toast, useApp } from "@/app/store";
+import { isDesktop, isWindowsDesktop } from "@/native";
+import { AdbEngineCard, WindowsDriversCard } from "./DesktopTools";
 import { GOOGLE_USB_DRIVER, LINKS, SPECIAL_MODES, VENDORS, linuxInstallCommands, linuxUdevRules, vendorByVid, windowsDriverScript } from "@/device/vendors";
 import { Badge, Button, Card, CardHeader, cx, download, Segmented, type Tone } from "@/ui/kit";
 
@@ -87,6 +89,12 @@ export default function Drivers() {
   const [os, setOs] = useState<OS>(detectOS);
   return (
     <div className="mx-auto flex max-w-[1250px] flex-col gap-4 px-4 pb-24 md:px-6 md:pb-6">
+      {isDesktop && (
+        <div className={cx("grid gap-4", isWindowsDesktop && "xl:grid-cols-2")}>
+          <AdbEngineCard />
+          {isWindowsDesktop && <WindowsDriversCard />}
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
         <Readiness os={os} />
         <PhoneChecklist />

@@ -1,18 +1,33 @@
 {
   "name": "orbit-device-studio",
+  "productName": "Orbit",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "Orbit \u2014 Android device studio: mirror, webcam, apps, files, shell, logcat, fastboot and drivers.",
+  "author": "Orbit contributors",
+  "license": "MIT",
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "desktop": "vite build && electron .",
+    "dist:win": "node scripts/build-win.mjs",
+    "dist:linux": "vite build && electron-builder --linux dir",
+    "icons": "node scripts/make-icons.cjs"
   },
-  "dependencies": {
+  "dependencies": {},
+  "devDependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-virtual": "^3.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-usb": "^1.0.14",
+    "@vitejs/plugin-react": "^6.3.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "@yume-chan/adb": "^2.6.4",
@@ -24,21 +39,16 @@
     "@yume-chan/stream-extra": "^2.6.1",
     "android-fastboot": "^1.1.3",
     "clsx": "^2.1.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "fflate": "^0.8.4",
     "lucide-react": "^1.92.0",
     "motion": "^15.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zustand": "^5.1.0"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "@types/w3c-web-usb": "^1.0.14",
-    "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "zustand": "^5.1.0"
   }
 }

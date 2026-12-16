@@ -267,7 +267,7 @@ export default function Mirror() {
           <Empty
             icon={starting ? <Loader2 className="spinner" /> : <Play />}
             title={starting ? "Starting mirror…" : "Mirroring is stopped"}
-            body={starting ? (s.client.transport === "usb" ? "Pushing the scrcpy server and opening the video stream." : "Spinning up the simulated display.") : "Start a low-latency H.264 stream of the device screen with full touch and keyboard control."}
+            body={starting ? (s.client.transport !== "demo" ? "Pushing the scrcpy server and opening the video stream." : "Spinning up the simulated display.") : "Start a low-latency H.264 stream of the device screen with full touch and keyboard control."}
             action={!starting && <Button variant="primary" icon={<Play className="size-4" />} onClick={start}>Start mirroring</Button>}
           />
         )}

@@ -267,3 +267,23 @@ button:disabled { cursor: not-allowed; }
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--a) 25%, transparent);
   }
 }
+
+/* ---------------------------------------------------------------- desktop app (Electron) */
+@layer components {
+  html.desktop .app-drag {
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  html.desktop .app-drag :is(button, a, input, select, textarea, [role="button"], .no-drag) {
+    -webkit-app-region: no-drag;
+  }
+}
+/* Unlayered so it beats the top bar's padding utilities: leave room for the native
+   minimise / maximise / close buttons drawn over the page. */
+html.desktop-win32 .topbar,
+html.desktop-linux .topbar {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 150px)) + 12px);
+}
+html.desktop-darwin .sidebar-brand {
+  margin-top: 28px;
+}

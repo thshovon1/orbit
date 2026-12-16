@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Command, Info, Monitor, Moon, Plus, Smartphone, Sun, Unplug, Usb, Wifi, X, XCircle, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Command, Info, Monitor, Moon, Plus, Server, Smartphone, Sun, Unplug, Usb, Wifi, X, XCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { connectDemo, connectUsbDevice } from "@/app/connect";
+import { connectAdbServer, connectDemo, connectUsbDevice } from "@/app/connect";
+import { isDesktop } from "@/native";
 import { useActive, useApp, useSettings } from "@/app/store";
 import { Badge, Button, cx, Kbd, ProgressBar } from "@/ui/kit";
 import { NAV } from "./nav";
@@ -30,7 +31,7 @@ export function Sidebar() {
   const hasDevice = useApp((s) => !!s.activeId);
   return (
     <nav className="relative z-10 hidden h-full w-[232px] shrink-0 flex-col gap-1 px-3 pt-4 pb-3 md:flex" aria-label="Main">
-      <div className="mb-5 flex items-center gap-2.5 px-2.5">
+      <div className="app-drag sidebar-brand mb-5 flex items-center gap-2.5 px-2.5">
         <Logo />
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight">Orbit</div>
@@ -87,6 +88,8 @@ export function BottomNav() {
   );
 }
 
+export const transportLabel = (t: string) => ({ usb: "USB", tcp: "Wi-Fi", adb: "adb server", demo: "Demo" })[t] ?? t;
+
 /* --------------------------------------------------------------- Topbar */
 export function Topbar() {
   const route = useApp((s) => s.route);
@@ -96,7 +99,7 @@ export function Topbar() {
   const nextTheme = theme === "dark" ? "light" : theme === "light" ? "system" : "dark";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   return (
-    <header className="relative z-20 flex h-16 shrink-0 items-center gap-3 px-4 md:px-6">
+    <header className="app-drag topbar relative z-20 flex h-16 shrink-0 items-center gap-3 px-4 md:px-6">
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-[19px] font-semibold tracking-tight">{item.label}</h1>
         <p className="hidden truncate text-xs text-muted sm:block">{item.desc}</p>
@@ -150,7 +153,7 @@ function DeviceSwitcher() {
         </span>
         <span className="hidden max-w-[160px] text-left leading-tight sm:block">
           <span className="block truncate text-[13px] font-semibold">{active.info?.marketName ?? "Connecting…"}</span>
-          <span className="block truncate text-[11px] text-faint">{active.client.transport === "demo" ? "Demo · simulated" : `${active.client.transport === "tcp" ? "Wi-Fi" : "USB"} · ${active.client.serial}`}</span>
+          <span className="block truncate text-[11px] text-faint">{active.client.transport === "demo" ? "Demo · simulated" : `${transportLabel(active.client.transport)} · ${active.client.serial}`}</span>
         </span>
         <ChevronDown className={cx("size-4 text-faint transition-transform", open && "rotate-180")} />
       </button>
@@ -171,7 +174,7 @@ function DeviceSwitcher() {
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{s.info?.marketName ?? s.client.serial}</span>
                     <span className="block truncate text-xs text-faint">
-                      Android {s.info?.androidVersion ?? "…"} · {s.client.transport === "demo" ? "demo" : `${s.client.transport === "tcp" ? "Wi-Fi" : "USB"} ${s.client.serial}`}
+                      Android {s.info?.androidVersion ?? "…"} · {s.client.transport === "demo" ? "demo" : `${transportLabel(s.client.transport)} ${s.client.serial}`}
                     </span>
                   </span>
                 </button>
@@ -185,6 +188,11 @@ function DeviceSwitcher() {
             <button onClick={() => (setOpen(false), connectUsbDevice())} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
               <Plus className="size-4" /> Pair another USB device
             </button>
+            {isDesktop && (
+              <button onClick={() => (setOpen(false), void connectAdbServer())} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
+                <Server className="size-4" /> Connect via adb server
+              </button>
+            )}
             <button onClick={() => (setOpen(false), useApp.getState().navigate("toolbox"), setTimeout(() => document.getElementById("wireless")?.scrollIntoView({ behavior: "smooth" }), 400))} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
               <Wifi className="size-4" /> Connect over Wi-Fi
             </button>
@@ -227,6 +235,11 @@ export function Toaster() {
                   <div className="text-sm font-medium">{t.title}</div>
                   {t.body && <div className="mt-0.5 text-xs break-words text-muted">{t.body}</div>}
                   {t.progress !== undefined && <ProgressBar value={t.progress} className="mt-2" />}
+                  {t.action && (
+                    <button onClick={() => (dismiss(t.id), t.action!.run())} className="mt-2 rounded-lg border border-line-2 bg-panel-2 px-2.5 py-1 text-xs font-medium text-fg transition-colors hover:bg-panel-3">
+                      {t.action.label}
+                    </button>
+                  )}
                 </div>
                 <button onClick={() => dismiss(t.id)} className="text-faint hover:text-fg" aria-label="Dismiss">
                   <X className="size-3.5" />

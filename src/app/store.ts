@@ -47,6 +47,8 @@ export function applyTheme(theme: Theme, accent: Accent) {
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.dataset.accent = accent;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#07080b" : "#f6f7fb");
+  // desktop app: tint the native caption buttons to match
+  window.orbitNative?.setTitleBar(dark ? "#07080b" : "#f4f5f9", dark ? "#c9ccd6" : "#2b2f3a");
 }
 
 /* ------------------------------ routing ------------------------------ */
@@ -65,6 +67,7 @@ export interface Toast {
   title: string;
   body?: string;
   progress?: number; // 0..1
+  action?: { label: string; run: () => void };
 }
 
 /* ------------------------------ devices ------------------------------ */
@@ -159,7 +162,7 @@ export const useApp = create<AppState>()((set, get) => ({
   toast: (t) => {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
-    if (t.progress === undefined) setTimeout(() => get().dismiss(id), t.tone === "error" ? 7000 : 3800);
+    if (t.progress === undefined) setTimeout(() => get().dismiss(id), t.action ? 12000 : t.tone === "error" ? 7000 : 3800);
     return id;
   },
   updateToast: (id, patch) => {

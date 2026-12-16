@@ -128,7 +128,7 @@ export class AdbDeviceClient implements DeviceClient {
   constructor(
     readonly adb: Adb,
     readonly usbName: string,
-    readonly transport: "usb" | "tcp",
+    readonly transport: "usb" | "tcp" | "adb",
   ) {
     this.serial = adb.serial;
     this.id = `${transport}:${adb.serial}`;
@@ -550,7 +550,7 @@ export class AdbDeviceClient implements DeviceClient {
   async listCameras(): Promise<CameraInfo[]> {
     if (this.#sdk && this.#sdk < 31) throw new Error("Camera streaming needs Android 12 or newer.");
     await this.#pushServer();
-    const options = new AdbScrcpyOptionsLatest({ listCameras: true, video: false, audio: false, control: false, logLevel: "info" } as never, { version: SCRCPY_VERSION });
+    const options = new AdbScrcpyOptionsLatest({ listCameras: true, video: false, audio: false, control: false, logLevel: "info", tunnelForward: this.transport === "adb" } as never, { version: SCRCPY_VERSION });
     try {
       const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
       await client.close();
@@ -600,6 +600,8 @@ export class AdbDeviceClient implements DeviceClient {
         powerOffOnClose: false,
         clipboardAutosync: false,
         logLevel: "info",
+        // through Google's adb server there's no page-side listener for reverse tunnels
+        tunnelForward: this.transport === "adb",
         ...init,
         audio,
         audioCodec,

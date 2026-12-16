@@ -18,22 +18,30 @@ export function buildBridgeUrl(bridge: string, host: string, port: number) {
   return u.toString();
 }
 
-export function openWsConnection(url: string, timeoutMs = 8000): Promise<WsConnection> {
+/** A WebSocket relayed to one TCP connection, as raw bytes (no ADB framing). */
+export interface WsBytes {
+  readable: ReadableStream<Uint8Array>;
+  writable: MaybeConsumable.WritableStream<Uint8Array>;
+  closed: Promise<undefined>;
+  close(): void;
+}
+
+export function openWsBytes(url: string, timeoutMs = 8000): Promise<WsBytes> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     let settled = false;
-    let resolveClosed!: () => void;
-    const closed = new Promise<void>((r) => (resolveClosed = r));
+    let resolveClosed!: (v: undefined) => void;
+    const closed = new Promise<undefined>((r) => (resolveClosed = r));
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       ws.close();
-      reject(new Error("Timed out reaching Orbit Bridge. Is it running, and is the URL (with its token) right?"));
+      reject(new Error("Timed out reaching the Orbit bridge. Is it running, and is the URL (with its token) right?"));
     }, timeoutMs);
 
     let controller!: ReadableStreamDefaultController<Uint8Array>;
-    const bytes = new ReadableStream<Uint8Array>({
+    const readable = new ReadableStream<Uint8Array>({
       start: (c) => void (controller = c as never),
       cancel: () => ws.close(),
     });
@@ -48,7 +56,11 @@ export function openWsConnection(url: string, timeoutMs = 8000): Promise<WsConne
         }
         return;
       }
-      controller.enqueue(new Uint8Array(e.data as ArrayBuffer));
+      try {
+        controller.enqueue(new Uint8Array(e.data as ArrayBuffer));
+      } catch {
+        /* reader went away */
+      }
     };
     ws.onclose = (e) => {
       try {
@@ -56,11 +68,11 @@ export function openWsConnection(url: string, timeoutMs = 8000): Promise<WsConne
       } catch {
         /* already closed */
       }
-      resolveClosed();
+      resolveClosed(undefined);
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        reject(new Error(e.reason || "Orbit Bridge closed the connection. Check the device address and that wireless ADB is on."));
+        reject(new Error(e.reason || "The Orbit bridge closed the connection. Check the address and that the service is running."));
       }
     };
     ws.onerror = () => {
@@ -70,17 +82,21 @@ export function openWsConnection(url: string, timeoutMs = 8000): Promise<WsConne
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const readable = bytes.pipeThrough(new StructDeserializeStream(AdbPacket)) as unknown as ReadableStream<AdbPacketData>;
-      const writable = pipeFrom(
-        new MaybeConsumable.WritableStream<Uint8Array>({
-          write: (chunk) => {
-            if (ws.readyState === WebSocket.OPEN) ws.send(chunk.slice());
-          },
-          close: () => ws.close(),
-        }),
-        new AdbPacketSerializeStream(),
-      );
-      resolve({ connection: { readable, writable } as never, closed, close: () => ws.close() });
+      const writable = new MaybeConsumable.WritableStream<Uint8Array>({
+        write: (chunk) => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(chunk.slice());
+        },
+        close: () => ws.close(),
+        abort: () => ws.close(),
+      });
+      resolve({ readable, writable, closed, close: () => ws.close() });
     };
   });
+}
+
+export async function openWsConnection(url: string, timeoutMs = 8000): Promise<WsConnection> {
+  const b = await openWsBytes(url, timeoutMs);
+  const readable = b.readable.pipeThrough(new StructDeserializeStream(AdbPacket)) as unknown as ReadableStream<AdbPacketData>;
+  const writable = pipeFrom(b.writable, new AdbPacketSerializeStream());
+  return { connection: { readable, writable } as never, closed: b.closed as Promise<void>, close: b.close };
 }
