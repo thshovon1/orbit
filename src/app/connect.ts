@@ -133,12 +133,24 @@ export async function pairWireless(pairAddress: string, code: string, connectAdd
   }
 }
 
+/** How many simulated phones can be connected at once (one per demo profile). */
+export const DEMO_LIMIT = 3;
+
+export const demoCount = (sessions: ReturnType<typeof useApp.getState>["sessions"]) => Object.values(sessions).filter((s) => s.client.transport === "demo").length;
+
+/** Add the next simulated phone that isn't connected yet. */
 export async function connectDemo() {
   const { setConnecting, addDevice } = useApp.getState();
   setConnecting({ stage: "loading", label: "Demo device" });
   try {
-    const { DemoDeviceClient } = await import("@/device/demo-device");
-    await addDevice(new DemoDeviceClient());
+    const { DemoDeviceClient, DEMO_PROFILES } = await import("@/device/demo-device");
+    const sessions = useApp.getState().sessions;
+    const profile = DEMO_PROFILES.slice(0, DEMO_LIMIT).find((p) => !sessions[`demo:${p.key}`]);
+    if (!profile) {
+      toast({ tone: "info", title: `All ${DEMO_LIMIT} demo devices are connected` });
+      return;
+    }
+    await addDevice(new DemoDeviceClient(profile));
   } finally {
     setConnecting(null);
   }

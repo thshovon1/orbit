@@ -61,8 +61,10 @@ export class DemoScreen {
   #down: { x: number; y: number; t: number; sy: number } | null = null;
   #resize = new Set<(w: number, h: number) => void>();
   #battery = () => 78;
+  #tint = "rgba(124,92,255,.55)";
 
-  constructor(battery?: () => number) {
+  constructor(battery?: () => number, hue?: number) {
+    if (hue !== undefined) this.#tint = `hsla(${hue} 100% 68% / .55)`;
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d")!;
     if (battery) this.#battery = battery;
@@ -241,7 +243,7 @@ export class DemoScreen {
     ctx.fillRect(0, 0, w, h);
     const s = t / 6000;
     const blobs: [number, number, number, string][] = [
-      [0.2 + 0.1 * Math.sin(s), 0.25 + 0.05 * Math.cos(s * 1.3), 0.75, "rgba(124,92,255,.55)"],
+      [0.2 + 0.1 * Math.sin(s), 0.25 + 0.05 * Math.cos(s * 1.3), 0.75, this.#tint],
       [0.85 + 0.08 * Math.cos(s * 0.8), 0.55 + 0.08 * Math.sin(s), 0.7, "rgba(34,211,197,.35)"],
       [0.35 + 0.1 * Math.sin(s * 1.7), 0.95, 0.8, "rgba(255,92,160,.35)"],
     ];
