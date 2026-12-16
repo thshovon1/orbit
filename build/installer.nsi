@@ -49,6 +49,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include "WinVer.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
 
 ; ---------------------------------------------------------------- look
 !define MUI_ICON "icon.ico"
@@ -72,6 +74,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; ---------------------------------------------------------------- pages
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE EnsureOwnFolder
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -101,6 +104,65 @@ FunctionEnd
 !insertmacro WaitForClose ""
 !insertmacro WaitForClose "un."
 
+; The uninstaller removes $INSTDIR recursively, so it must be a folder of Orbit's own: a typed
+; "D:\" or "C:\Users\me\Documents" becomes "...\Orbit" (also for silent installs with /D=).
+Function EnsureOwnFolder
+  Push $0
+  StrCpy $0 "$INSTDIR" 1 -1
+  ${If} $0 == "\"
+    StrCpy $INSTDIR "$INSTDIR" -1
+  ${EndIf}
+  ${GetFileName} "$INSTDIR" $0
+  ${If} $0 != "${APP_NAME}"
+    StrCpy $INSTDIR "$INSTDIR\${APP_NAME}"
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; Give a shortcut ($R0) the AppUserModelID Orbit sets at runtime (app.setAppUserModelId), so the
+; Start menu entry, a pinned taskbar icon and the running window are one taskbar button. NSIS has no
+; command for it; this is the COM recipe from NSIS's own Include\Win\COM.nsh (System plugin):
+; IPersistFile::Load -> IPropertyStore::SetValue(PKEY_AppUserModel_ID) -> Commit -> IPersistFile::Save.
+; Best effort: any failure leaves an ordinary, working shortcut.
+Function SetShortcutAppId
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IPersistFile} r0 ""
+  ${If} $0 P<> 0
+    ${IPersistFile::Load} $0 '("$R0",${STGM_READWRITE}).r1'
+    ${If} $1 = 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r1)'
+      ${If} $1 P<> 0
+        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r2'
+        System::Call '*(&w64 "${APP_ID}")p.r4'
+        System::Call '*(&i2 ${VT_LPWSTR}, &i6 0, p r4, &i8 0)p.r3' ; PROPVARIANT { VT_LPWSTR, pwszVal }
+        ${IPropertyStore::SetValue} $1 '($2,$3).r5'
+        ${If} $5 = 0
+          ${IPropertyStore::Commit} $1 '().r5'
+          ${If} $5 = 0
+            ${IPersistFile::Save} $0 '(n,1)'
+          ${EndIf}
+        ${EndIf}
+        ${IUnknown::Release} $1 ""
+        System::Free $2
+        System::Free $3
+        System::Free $4
+      ${EndIf}
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "Orbit needs 64-bit Windows 10 or newer." /SD IDOK
@@ -110,6 +172,7 @@ Function .onInit
     MessageBox MB_ICONSTOP "Orbit needs Windows 10 or newer." /SD IDOK
     Abort
   ${EndIf}
+  Call EnsureOwnFolder
 FunctionEnd
 
 ; ---------------------------------------------------------------- install
@@ -124,6 +187,8 @@ Section "Orbit (required)" SecApp
 
   WriteUninstaller "$INSTDIR\Uninstall Orbit.exe"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP_LONG}"
+  StrCpy $R0 "$SMPROGRAMS\${APP_NAME}.lnk"
+  Call SetShortcutAppId
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_LONG}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -141,6 +206,8 @@ SectionEnd
 
 Section "Desktop shortcut" SecDesktop
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP_LONG}"
+  StrCpy $R0 "$DESKTOP\${APP_NAME}.lnk"
+  Call SetShortcutAppId
 SectionEnd
 
 ; ---------------------------------------------------------------- uninstall

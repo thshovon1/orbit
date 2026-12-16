@@ -12,7 +12,7 @@
  */
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, session, shell } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBridge } from "../dist/bridge/orbit-bridge.mjs";
@@ -71,10 +71,22 @@ function loadWindowState() {
   }
 }
 
-async function saveWindowState() {
+// "move"/"resize" fire continuously while dragging; overlapping async writes to one file can interleave
+// (or hit EBUSY on Windows), so coalesce them and write synchronously on close.
+let saveTimer = null;
+function saveWindowState(now = false) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
   if (!win || win.isDestroyed()) return;
-  const b = win.getNormalBounds();
-  await writeFile(STATE_FILE(), JSON.stringify({ ...b, maximized: win.isMaximized() })).catch(() => {});
+  if (!now) {
+    saveTimer = setTimeout(() => saveWindowState(true), 400);
+    return;
+  }
+  try {
+    writeFileSync(STATE_FILE(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() }));
+  } catch {
+    /* not worth bothering the user about */
+  }
 }
 
 /* --------------------------------------------------------------- window */
@@ -82,11 +94,13 @@ const OVERLAY_HEIGHT = 44;
 
 function createWindow() {
   const s = loadWindowState();
+  // Never open larger than the screen: a 1920x1080 laptop at 150% scaling has only ~1280x680 DIPs to work with.
+  const area = (Number.isFinite(s.x) ? screen.getDisplayNearestPoint({ x: s.x, y: s.y }) : screen.getPrimaryDisplay()).workArea;
   win = new BrowserWindow({
     x: s.x,
     y: s.y,
-    width: Math.max(s.width ?? 1440, 960),
-    height: Math.max(s.height ?? 920, 640),
+    width: Math.min(Math.max(s.width ?? 1440, 960), area.width),
+    height: Math.min(Math.max(s.height ?? 920, 640), area.height),
     minWidth: 960,
     minHeight: 640,
     show: false,
@@ -111,7 +125,8 @@ function createWindow() {
   updater.attach(win);
 
   win.once("ready-to-show", () => win.show());
-  for (const ev of ["resize", "move", "close"]) win.on(ev, () => void saveWindowState());
+  for (const ev of ["resize", "move"]) win.on(ev, () => saveWindowState());
+  win.on("close", () => saveWindowState(true));
   win.on("closed", () => (win = null));
 
   const wc = win.webContents;
@@ -294,7 +309,12 @@ app.whenReady().then(async () => {
   protocol.handle("app", async (req) => {
     const u = new URL(req.url);
     if (u.host !== "orbit") return new Response("Not found", { status: 404 });
-    let p = decodeURIComponent(u.pathname);
+    let p;
+    try {
+      p = decodeURIComponent(u.pathname);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
     if (p === "/" || p === "") p = "/index.html";
     const file = normalize(join(DIST, p));
     if (!file.startsWith(DIST + sep)) return new Response("Forbidden", { status: 403 });

@@ -68,7 +68,8 @@ export async function unzip(buf, dest) {
     p += 46 + nameLen + extraLen + commentLen;
 
     const target = normalize(join(root, name));
-    if (isAbsolute(name) || !target.startsWith(root + sep)) throw new Error(`Unsafe path in archive: ${name}`);
+    // ':' would name an NTFS alternate data stream ("C:x") on Windows; no legitimate archive here uses it
+    if (isAbsolute(name) || name.includes(":") || !target.startsWith(root + sep)) throw new Error(`Unsafe path in archive: ${name}`);
     if (name.endsWith("/")) {
       await mkdir(target, { recursive: true });
       continue;
@@ -91,7 +92,9 @@ export async function unzip(buf, dest) {
 export function run(file, args, { timeout = 30000, cwd } = {}) {
   return new Promise((resolve) => {
     execFile(file, args, { timeout, cwd, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
-      resolve({ code: err ? (typeof err.code === "number" ? err.code : -1) : 0, stdout: stdout ?? "", stderr: stderr ?? (err?.message ?? ""), error: err });
+      // err.code is the exit code, or a string such as 'ENOENT' when the program couldn't start (-1 then)
+      const code = err ? (typeof err.code === "number" ? err.code : -1) : 0;
+      resolve({ code, stdout: stdout ?? "", stderr: stderr || (code === -1 ? (err?.message ?? "") : ""), error: err });
     });
   });
 }

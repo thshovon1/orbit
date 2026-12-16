@@ -17,6 +17,9 @@ const EXE = IS_WIN ? "adb.exe" : "adb";
 const HOST_OS = IS_WIN ? "windows" : process.platform === "darwin" ? "macosx" : "linux";
 const REPO = "https://dl.google.com/android/repository/";
 
+// A just-stopped adb server can keep adb.exe / AdbWinApi.dll open for a moment on Windows (EBUSY/EPERM):
+// rm retries those instead of failing the update.
+const RM_OPTS = { recursive: true, force: true, maxRetries: 8, retryDelay: 250 };
 const toolsRoot = () => join(app.getPath("userData"), "platform-tools");
 const orbitAdb = () => join(toolsRoot(), "platform-tools", EXE);
 
@@ -26,7 +29,11 @@ function candidates() {
   if (IS_WIN && process.env.LOCALAPPDATA) list.push({ path: join(process.env.LOCALAPPDATA, "Android", "Sdk", "platform-tools", EXE), source: "sdk" });
   if (process.platform === "darwin") list.push({ path: join(homedir(), "Library", "Android", "sdk", "platform-tools", EXE), source: "sdk" });
   if (process.platform === "linux") list.push({ path: join(homedir(), "Android", "Sdk", "platform-tools", EXE), source: "sdk" });
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) if (dir) list.push({ path: join(dir, EXE), source: "path" });
+  // Windows PATH entries may be quoted ("C:\Program Files\x"); the shell strips those quotes, so do we
+  for (const raw of (process.env.PATH ?? "").split(delimiter)) {
+    const dir = IS_WIN ? raw.trim().replace(/^"(.*)"$/, "$1") : raw;
+    if (dir) list.push({ path: join(dir, EXE), source: "path" });
+  }
   return list;
 }
 
@@ -109,7 +116,7 @@ export async function download(onProgress) {
   // an adb server started from our copy would keep the files locked on Windows
   const cur = locate();
   if (cur?.source === "orbit") await killServer();
-  await rm(toolsRoot(), { recursive: true, force: true });
+  await rm(toolsRoot(), RM_OPTS);
   await unzip(zip, toolsRoot());
   if (!existsSync(orbitAdb())) throw new Error("The archive didn't contain adb.");
   onProgress({ done: a.size, total: a.size, label: "Installed", finished: true });
@@ -118,6 +125,6 @@ export async function download(onProgress) {
 
 export async function removeDownloaded() {
   if (locate()?.source === "orbit") await killServer();
-  await rm(toolsRoot(), { recursive: true, force: true });
+  await rm(toolsRoot(), RM_OPTS);
   return status();
 }
