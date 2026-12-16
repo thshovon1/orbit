@@ -55,8 +55,8 @@ export function Sidebar() {
                 )}
               >
                 {active && (
-                  <motion.span layoutId="nav-active" className="absolute inset-0 -z-10 rounded-xl border border-line-2 bg-panel shadow-[var(--shadow)]" transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}>
-                    <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-accent-grad" />
+                  <motion.span layoutId="nav-active" className="nav-pill absolute inset-0 -z-10 rounded-xl border border-line-2" transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}>
+                    <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-accent-grad shadow-[0_0_12px_var(--a)]" />
                   </motion.span>
                 )}
                 <n.icon className={cx("size-[18px] transition-colors", active ? "text-accent" : "text-faint group-hover:text-muted")} strokeWidth={1.8} />
