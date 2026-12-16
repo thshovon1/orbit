@@ -1,9 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence, motion } from "motion/react";
-import { Ban, Boxes, Check, CircleSlash, Download, History, Info, Package, Play, RefreshCw, RotateCcw, ShieldAlert, Square, Trash2, Upload, X, Eraser } from "lucide-react";
+import { Ban, Boxes, Check, CircleSlash, Download, History, Info, Layers, Package, Play, RefreshCw, RotateCcw, ShieldAlert, Square, Trash2, Upload, X, Eraser } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast, useActive, useSettings, withToast } from "@/app/store";
 import { knowledgeOf, TIER_META, type Tier } from "@/device/knowledge";
+import { PACKAGES_CHANGED } from "@/device/profiles";
+import { ProfilesPanel } from "@/pages/ProfilesPanel";
 import type { AppPackage, PackageAction, PackageDetails, PermissionState } from "@/device/types";
 import { Badge, Button, Card, confirmDialog, cx, download, Drawer, Empty, formatBytes, hashHue, SearchInput, Segmented, Skeleton, Switch, type Tone } from "@/ui/kit";
 
@@ -37,6 +39,7 @@ export default function Apps() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<Row | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(false);
   const [journal, setJournal] = useState<Journal[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -54,6 +57,15 @@ export default function Apps() {
     setPkgs(null);
     void load();
     if (client) setJournal(readJournal(client.serial));
+  }, [load, client]);
+  // Profiles apply changes outside this page; pick them up.
+  useEffect(() => {
+    const h = () => {
+      void load();
+      if (client) setJournal(readJournal(client.serial));
+    };
+    addEventListener(PACKAGES_CHANGED, h);
+    return () => removeEventListener(PACKAGES_CHANGED, h);
   }, [load, client]);
 
   const rows: Row[] = useMemo(() => (pkgs ?? []).map((p) => ({ ...p, ...knowledgeOf(p.name, p.system) })), [pkgs]);
@@ -248,6 +260,9 @@ export default function Apps() {
           />
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="ghost" icon={<Layers className="size-3.5" />} onClick={() => setProfilesOpen(true)}>
+              Profiles
+            </Button>
             <Button size="sm" variant="ghost" icon={<History className="size-3.5" />} onClick={() => setHistoryOpen(true)}>
               History{journal.length ? ` · ${journal.length}` : ""}
             </Button>
@@ -377,6 +392,12 @@ export default function Apps() {
       </AnimatePresence>
 
       <AppDrawer row={detail} onClose={() => setDetail(null)} onAction={(r, a) => act([r], a)} />
+
+      <Drawer open={profilesOpen} onClose={() => setProfilesOpen(false)} title={<div className="font-semibold">Profiles</div>}>
+        <div className="p-4">
+          <ProfilesPanel />
+        </div>
+      </Drawer>
 
       <Drawer open={historyOpen} onClose={() => setHistoryOpen(false)} title={<div className="font-semibold">Change history</div>}>
         <div className="p-5">
