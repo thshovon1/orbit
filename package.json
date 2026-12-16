@@ -6,6 +6,10 @@
   "description": "Orbit \u2014 Android device studio: mirror, webcam, apps, files, shell, logcat, fastboot and drivers.",
   "author": "Orbit contributors",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thshovon1/orbit"
+  },
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
