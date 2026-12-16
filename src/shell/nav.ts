@@ -1,4 +1,4 @@
-import { Activity, Boxes, Camera, Database, FolderOpen, LayoutDashboard, Plug, ScreenShare, ScrollText, Settings2, SlidersHorizontal, SquareTerminal, Wrench, Zap, type LucideIcon } from "lucide-react";
+import { Activity, Boxes, Camera, Database, FolderOpen, LayoutDashboard, LayoutGrid, Plug, ScreenShare, ScrollText, Settings2, SlidersHorizontal, SquareTerminal, Wrench, Zap, type LucideIcon } from "lucide-react";
 import type { Route } from "@/app/store";
 
 export interface NavItem {
@@ -13,6 +13,7 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { route: "overview", label: "Overview", icon: LayoutDashboard, key: "1", desc: "Device identity, health and live vitals", needsDevice: true, group: "Device" },
+  { route: "fleet", label: "Fleet", icon: LayoutGrid, key: "g", desc: "All connected phones side by side", needsDevice: true, group: "Device" },
   { route: "mirror", label: "Mirror", icon: ScreenShare, key: "2", desc: "Low-latency screen mirroring with audio and full control", needsDevice: true, group: "Device" },
   { route: "camera", label: "Webcam", icon: Camera, key: "3", desc: "Use the phone's cameras as a studio webcam", needsDevice: true, group: "Device" },
   { route: "performance", label: "Performance", icon: Activity, key: "4", desc: "CPU, memory, thermals and processes", needsDevice: true, group: "Device" },

@@ -52,7 +52,7 @@ export function applyTheme(theme: Theme, accent: Accent) {
 }
 
 /* ------------------------------ routing ------------------------------ */
-export const ROUTES = ["overview", "mirror", "camera", "apps", "files", "shell", "logcat", "performance", "system", "toolbox", "fastboot", "drivers", "catalog", "settings"] as const;
+export const ROUTES = ["overview", "fleet", "mirror", "camera", "apps", "files", "shell", "logcat", "performance", "system", "toolbox", "fastboot", "drivers", "catalog", "settings"] as const;
 export type Route = (typeof ROUTES)[number];
 
 function routeFromHash(): Route {
@@ -207,7 +207,11 @@ function startSampler(id: string) {
   const tick = async () => {
     if (st.stopped) return;
     const session = useApp.getState().sessions[id];
-    if (!session) return;
+    if (!session) {
+      // removed while info() was loading: forget this sampler so a reconnect starts a fresh one
+      if (samplers.get(id) === st) samplers.delete(id);
+      return;
+    }
     // Only the device on screen is sampled at full rate; background devices every 4×.
     const active = useApp.getState().activeId === id;
     if (!document.hidden) {
@@ -230,6 +234,7 @@ function startSampler(id: string) {
         /* transient; next tick retries */
       }
     }
+    if (st.stopped) return; // disconnected while the read was in flight
     const ms = useSettings.getState().pollMs * (active ? 1 : 4);
     st.timer = window.setTimeout(tick, ms);
   };

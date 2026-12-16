@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Command, Info, Monitor, Moon, Plus, Server, Smartphone, Sun, Unplug, Usb, Wifi, X, XCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { connectAdbServer, connectDemo, connectUsbDevice } from "@/app/connect";
+import { connectAdbServer, connectDemo, connectUsbDevice, DEMO_LIMIT, demoCount } from "@/app/connect";
 import { isDesktop } from "@/native";
 import { useActive, useApp, useSettings } from "@/app/store";
 import { Badge, Button, cx, Kbd, ProgressBar } from "@/ui/kit";
@@ -196,7 +196,7 @@ function DeviceSwitcher() {
             <button onClick={() => (setOpen(false), useApp.getState().navigate("toolbox"), setTimeout(() => document.getElementById("wireless")?.scrollIntoView({ behavior: "smooth" }), 400))} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
               <Wifi className="size-4" /> Connect over Wi-Fi
             </button>
-            {!list.some((s) => s.client.transport === "demo") && (
+            {demoCount(sessions) < DEMO_LIMIT && (
               <button onClick={() => (setOpen(false), connectDemo())} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
                 <Sparkles className="size-4" /> Add demo device
               </button>

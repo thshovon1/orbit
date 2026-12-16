@@ -148,23 +148,134 @@ const LOG_TEMPLATES: [LogLevel, string, string][] = [
   ["I", "GnssLocationProvider", "reportLocation: accuracy 3.2m, satellites 24/38"],
 ];
 
+/** What makes one simulated phone different from another. */
+export interface DemoProfile {
+  key: string;
+  manufacturer: string;
+  brand: string;
+  model: string;
+  marketName: string;
+  codename: string;
+  product: string;
+  serial: string;
+  android: string;
+  sdk: number;
+  buildId: string;
+  incremental: string;
+  socModel: string;
+  socName: string;
+  hardware: string;
+  platform: string;
+  screen: { width: number; height: number; density: number };
+  totalRamKb: number;
+  battery: number;
+  charging: boolean;
+  launcher: string;
+  /** Wallpaper tint of the rendered screen (hue, 0–360). */
+  hue: number;
+  /** The rendered screen starts in landscape (tablets). */
+  landscape?: boolean;
+}
+
+export const DEMO_PROFILES: DemoProfile[] = [
+  {
+    key: "orbit",
+    manufacturer: "Samsung",
+    brand: "samsung",
+    model: "SM-S938B",
+    marketName: "Galaxy S25 Ultra",
+    codename: "pa3q",
+    product: "pa3qxxx",
+    serial: "R5CX2DEMO01",
+    android: "16",
+    sdk: 36,
+    buildId: "BP2A.250605.031.A2",
+    incremental: "S938BXXU5BYK1",
+    socModel: "SM8750",
+    socName: "Snapdragon 8 Elite for Galaxy",
+    hardware: "qcom",
+    platform: "sun",
+    screen: { width: 1440, height: 3120, density: 600 },
+    totalRamKb: 11_843_472,
+    battery: 78,
+    charging: true,
+    launcher: "com.sec.android.app.launcher",
+    hue: 252,
+  },
+  {
+    key: "pixel",
+    manufacturer: "Google",
+    brand: "google",
+    model: "Pixel 9 Pro",
+    marketName: "Pixel 9 Pro",
+    codename: "caiman",
+    product: "caiman",
+    serial: "4B181FDAP00D3M",
+    android: "16",
+    sdk: 36,
+    buildId: "BP3A.251105.015",
+    incremental: "14271605",
+    socModel: "Tensor G4",
+    socName: "Google Tensor G4",
+    hardware: "caiman",
+    platform: "zumapro",
+    screen: { width: 1280, height: 2856, density: 495 },
+    totalRamKb: 15_727_640,
+    battery: 54,
+    charging: false,
+    launcher: "com.google.android.apps.nexuslauncher",
+    hue: 165,
+  },
+  {
+    key: "tab",
+    manufacturer: "Samsung",
+    brand: "samsung",
+    model: "SM-X920",
+    marketName: "Galaxy Tab S10 Ultra",
+    codename: "gts10u",
+    product: "gts10uwifixx",
+    serial: "R52XA0DEMO03",
+    android: "15",
+    sdk: 35,
+    buildId: "AP3A.240905.015.A2",
+    incremental: "X920XXS4BYJ2",
+    socModel: "MT6989",
+    socName: "MediaTek Dimensity 9300+",
+    hardware: "mt6989",
+    platform: "mt6989",
+    screen: { width: 1848, height: 2960, density: 340 },
+    totalRamKb: 11_843_472,
+    battery: 91,
+    charging: true,
+    launcher: "com.sec.android.app.launcher",
+    hue: 25,
+    landscape: true,
+  },
+];
+
 export class DemoDeviceClient implements DeviceClient {
   readonly transport = "demo" as const;
-  readonly id = "demo:orbit";
-  readonly serial = "R5CX2DEMO01";
+  readonly id: string;
+  readonly serial: string;
+  readonly profile: DemoProfile;
   #disconnect!: () => void;
   readonly disconnected = new Promise<void>((r) => (this.#disconnect = r));
   #fs = buildFs();
   #pkgs: AppPackage[];
   #cpu = { total: 1e7, idle: 8e6 };
   #t0 = Date.now();
-  #battery = 78;
-  #charging = true;
+  #battery: number;
+  #charging: boolean;
   #load = 0.18;
   #settings = new Map<string, string>(DEMO_SETTINGS.map(([ns, k, v]) => [`${ns}:${k}`, v]));
   #grants = new Map<string, Map<string, boolean>>();
 
-  constructor() {
+  constructor(profile: DemoProfile = DEMO_PROFILES[0]) {
+    this.profile = profile;
+    this.id = `demo:${profile.key}`;
+    this.serial = profile.serial;
+    this.#battery = profile.battery;
+    this.#charging = profile.charging;
     const sys = DEMO_PACKAGES.filter((p) => !p.startsWith("com.miui") && !p.startsWith("com.xiaomi") && !p.startsWith("com.heytap") && !p.startsWith("com.coloros") && !p.startsWith("com.oplus") && !p.startsWith("com.oneplus") && !p.startsWith("com.realme") && !p.startsWith("com.mi."));
     const extra = ["com.android.carrierconfig", "com.android.wallpaper.livepicker", "com.samsung.android.app.aodservice", "com.android.hotspot2.osulogin", "com.android.egg", "com.samsung.android.svoiceime"];
     this.#pkgs = [
@@ -185,27 +296,27 @@ export class DemoDeviceClient implements DeviceClient {
   async info(): Promise<DeviceInfo> {
     await jitter(250);
     return {
-      manufacturer: "Samsung",
-      brand: "samsung",
-      model: "SM-S938B",
-      marketName: "Galaxy S25 Ultra",
-      codename: "pa3q",
-      androidVersion: "16",
-      sdk: 36,
+      manufacturer: this.profile.manufacturer,
+      brand: this.profile.brand,
+      model: this.profile.model,
+      marketName: this.profile.marketName,
+      codename: this.profile.codename,
+      androidVersion: this.profile.android,
+      sdk: this.profile.sdk,
       securityPatch: "2026-12-01",
-      buildId: "BP2A.250605.031.A2.S938BXXU5BYK1",
-      fingerprint: "samsung/pa3qxxx/pa3q:16/BP2A.250605.031.A2/S938BXXU5BYK1:user/release-keys",
+      buildId: `${this.profile.buildId}.${this.profile.incremental}`,
+      fingerprint: `${this.profile.brand}/${this.profile.product}/${this.profile.codename}:${this.profile.android}/${this.profile.buildId}/${this.profile.incremental}:user/release-keys`,
       abi: "arm64-v8a",
-      socModel: "SM8750",
-      socName: "Snapdragon 8 Elite for Galaxy",
-      hardware: "qcom",
+      socModel: this.profile.socModel,
+      socName: this.profile.socName,
+      hardware: this.profile.hardware,
       kernel: "6.6.56-android15-8-gd4f1c0a9e2b1-ab12871634",
       serial: this.serial,
-      screen: { width: 1440, height: 3120, density: 600 },
+      screen: { ...this.profile.screen },
       bootloaderLocked: true,
       slot: null,
       verifiedBoot: "green",
-      totalRamKb: 11_843_472,
+      totalRamKb: this.profile.totalRamKb,
       cpuCores: 8,
       rooted: false,
     };
@@ -220,7 +331,7 @@ export class DemoDeviceClient implements DeviceClient {
     this.#cpu.idle += dt * (1 - this.#load);
     this.#battery = Math.min(100, Math.max(5, this.#battery + (this.#charging ? 0.05 : -0.03)));
     const temp = 31 + this.#load * 14 + Math.random();
-    const totalKb = 11_843_472;
+    const totalKb = this.profile.totalRamKb;
     const base = [1.1, 1.1, 1.1, 1.1, 2.2, 2.2, 2.2, 4.3];
     return {
       at: Date.now(),
@@ -240,7 +351,7 @@ export class DemoDeviceClient implements DeviceClient {
       coreFreqsMhz: base.map((b) => Math.round(b * 1000 * (0.35 + this.#load * 0.65 * (0.7 + Math.random() * 0.3)))),
       uptimeSec: 3 * 86400 + 4 * 3600 + (Date.now() - this.#t0) / 1000,
       thermalC: temp,
-      foreground: "com.sec.android.app.launcher",
+      foreground: this.profile.launcher,
     };
   }
 
@@ -337,11 +448,11 @@ export class DemoDeviceClient implements DeviceClient {
       }
       case "getprop": {
         const props: Record<string, string> = {
-          "ro.product.model": "SM-S938B",
-          "ro.product.brand": "samsung",
-          "ro.build.version.release": "16",
-          "ro.build.version.sdk": "36",
-          "ro.soc.model": "SM8750",
+          "ro.product.model": this.profile.model,
+          "ro.product.brand": this.profile.brand,
+          "ro.build.version.release": this.profile.android,
+          "ro.build.version.sdk": String(this.profile.sdk),
+          "ro.soc.model": this.profile.socModel,
           "ro.product.cpu.abi": "arm64-v8a",
           "ro.build.version.security_patch": "2026-12-01",
           "persist.sys.locale": "en-US",
@@ -375,8 +486,8 @@ export class DemoDeviceClient implements DeviceClient {
         return "";
       }
       case "wm":
-        if (args[0] === "size") return args[1] ? "" : "Physical size: 1440x3120";
-        if (args[0] === "density") return args[1] ? "" : "Physical density: 600";
+        if (args[0] === "size") return args[1] ? "" : `Physical size: ${this.profile.screen.width}x${this.profile.screen.height}`;
+        if (args[0] === "density") return args[1] ? "" : `Physical density: ${this.profile.screen.density}`;
         return "";
       case "dumpsys":
         if (args[0] === "battery") return `Current Battery Service state:\n  AC powered: false\n  USB powered: ${this.#charging}\n  status: ${this.#charging ? 2 : 3}\n  health: 2\n  level: ${Math.round(this.#battery)}\n  scale: 100\n  voltage: 4123\n  temperature: 301\n  technology: Li-ion`;
@@ -438,7 +549,7 @@ export class DemoDeviceClient implements DeviceClient {
     let line = "";
     const history: string[] = [];
     let hIdx = 0;
-    const prompt = () => `\x1b[38;5;141mpa3q\x1b[0m:\x1b[38;5;45m${this.#cwd}\x1b[0m $ `;
+    const prompt = () => `\x1b[38;5;141m${this.profile.codename}\x1b[0m:\x1b[38;5;45m${this.#cwd}\x1b[0m $ `;
     const banner = `\x1b[1mOrbit demo shell\x1b[0m — simulated Android toolbox. Type \x1b[38;5;45mhelp\x1b[0m.\r\n`;
     setTimeout(() => dataCb(banner + prompt()), 50);
     return {
@@ -716,7 +827,7 @@ export class DemoDeviceClient implements DeviceClient {
       "ro.product.model": i.model,
       "ro.product.marketname": i.marketName,
       "ro.product.device": i.codename,
-      "ro.product.name": "pa3qxxx",
+      "ro.product.name": this.profile.product,
       "ro.product.cpu.abi": i.abi,
       "ro.product.cpu.abilist": "arm64-v8a",
       "ro.build.version.release": i.androidVersion,
@@ -727,7 +838,7 @@ export class DemoDeviceClient implements DeviceClient {
       "ro.build.fingerprint": i.fingerprint,
       "ro.build.type": "user",
       "ro.build.tags": "release-keys",
-      "ro.board.platform": "sun",
+      "ro.board.platform": this.profile.platform,
       "ro.soc.manufacturer": "QTI",
       "ro.soc.model": i.socModel,
       "ro.hardware": i.hardware,
@@ -834,9 +945,15 @@ export class DemoDeviceClient implements DeviceClient {
 
   #screen: DemoScreen | null = null;
   async screenshot(): Promise<Blob> {
-    const s = this.#screen ?? new DemoScreen(() => this.#battery);
+    const s = this.#screen ?? this.#newScreen();
     if (!this.#screen) s.draw(performance.now());
     return new Promise((r) => s.canvas.toBlob((b) => r(b!), "image/png"));
+  }
+
+  #newScreen() {
+    const s = new DemoScreen(() => this.#battery, this.profile.hue);
+    if (this.profile.landscape) s.rotate();
+    return s;
   }
 
   async reboot(mode: RebootMode) {
@@ -846,7 +963,7 @@ export class DemoDeviceClient implements DeviceClient {
 
   async mirror(opts: MirrorOptions): Promise<MirrorSession> {
     await jitter(500);
-    const screen = new DemoScreen(() => this.#battery);
+    const screen = this.#newScreen();
     this.#screen = screen;
     screen.start();
     if (opts.turnScreenOff) {

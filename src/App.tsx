@@ -11,6 +11,7 @@ import { ConfirmHost, Skeleton } from "@/ui/kit";
 
 const pages: Record<Route, React.LazyExoticComponent<React.ComponentType>> = {
   overview: lazy(() => import("@/pages/Overview")),
+  fleet: lazy(() => import("@/pages/Fleet")),
   mirror: lazy(() => import("@/pages/Mirror")),
   camera: lazy(() => import("@/pages/Camera")),
   system: lazy(() => import("@/pages/System")),
