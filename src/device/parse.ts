@@ -171,7 +171,12 @@ export function parsePermissions(dump: string): import("./types").PermissionStat
       const m = /^([\w.]+)(?::\s*granted=(true|false))?/.exec(trimmed);
       if (!m) continue;
       if (mode === "req") requested.push(m[1]);
-      else (mode === "inst" ? install : runtime).set(m[1], m[2] === "true");
+      else {
+        // Each user (work profile, Secure Folder …) repeats its own runtime section after
+        // User 0's; keep the first (user 0), which is what `pm grant/revoke` act on.
+        const map = mode === "inst" ? install : runtime;
+        if (!map.has(m[1])) map.set(m[1], m[2] === "true");
+      }
     }
   }
   const names = new Set([...requested, ...install.keys(), ...runtime.keys()]);
