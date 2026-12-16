@@ -177,33 +177,11 @@ export default function Apps() {
 
   const installFiles = async (list: FileList | File[]) => {
     if (!client) return;
-    const files = Array.from(list);
-    const { expandBundle, isBundle, looksLikeSplitSet } = await import("@/device/bundles");
-    const abis = s?.info?.abi ? [s.info.abi, ...(s.info.abi.includes("64") ? ["armeabi-v7a"] : [])] : ["arm64-v8a"];
-    // base.apk + split_*.apk picked together → one split install session
-    if (looksLikeSplitSet(files)) {
-      await withToast(`Installing ${files.length} split APKs…`, (p) => client.installSplitApks(files, (x) => p(x.sent / x.total)), (r) => `Installed split app · ${r}`);
-      return void load();
-    }
-    for (const f of files) {
-      if (isBundle(f.name) || /\.zip$/i.test(f.name)) {
-        await withToast(
-          `Installing ${f.name}…`,
-          async (p) => {
-            const b = await expandBundle(f, abis);
-            const r = await client.installSplitApks(b.apks, (x) => p((x.sent / x.total) * (b.obbs.length ? 0.8 : 1)));
-            for (const [i, o] of b.obbs.entries()) {
-              const dir = o.devicePath.slice(0, o.devicePath.lastIndexOf("/"));
-              await client.mkdir(dir).catch(() => {});
-              await client.push(dir, o.file, (x) => p(0.8 + ((i + x.sent / x.total) / b.obbs.length) * 0.2));
-            }
-            return `${b.apks.length} APK${b.apks.length > 1 ? "s" : ""}${b.obbs.length ? ` + ${b.obbs.length} OBB` : ""}${b.skipped.length ? ` (skipped ${b.skipped.length} other-ABI split${b.skipped.length > 1 ? "s" : ""})` : ""} · ${r}`;
-          },
-          (r) => `Installed ${f.name} · ${r}`,
-        );
-      } else if (/\.apk$/i.test(f.name)) {
-        await withToast(`Installing ${f.name}…`, (p) => client.installApk(f, (x) => p(x.sent / x.total)), `Installed ${f.name}`);
-      } else toast({ tone: "warn", title: `${f.name} is not an APK or app bundle` });
+    const { deviceAbis, installedTitle, planInstall, runInstallJob } = await import("@/device/install");
+    const abis = deviceAbis(s?.info);
+    for (const job of await planInstall(Array.from(list))) {
+      if (job.kind === "invalid") toast({ tone: "warn", title: job.title });
+      else await withToast(job.title, (p) => runInstallJob(client, job, abis, p), (r) => installedTitle(job, r));
     }
     void load();
   };

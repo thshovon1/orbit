@@ -1,10 +1,12 @@
 import { WirelessConnect } from "@/shell/Wireless";
 import { BatteryMedium, Cable, Globe, Monitor, Moon, Power, Send, Sparkles, Wifi, Wrench, Zap } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { toast, useActive, withToast } from "@/app/store";
+import { useShallow } from "zustand/react/shallow";
+import { toast, useActive, useApp, withToast } from "@/app/store";
 import { sections, shellQuote } from "@/device/parse";
 import type { RebootMode } from "@/device/types";
 import { Badge, Button, Card, CardHeader, confirmDialog, Input, Segmented, Switch } from "@/ui/kit";
+import { BroadcastPanel } from "@/pages/fleet/BroadcastPanel";
 
 interface State {
   anim: string;
@@ -32,6 +34,7 @@ const REBOOTS: { mode: RebootMode; label: string; desc: string; danger?: boolean
 export default function Toolbox() {
   const s = useActive();
   const client = s?.client;
+  const sessionIds = useApp(useShallow((x) => Object.keys(x.sessions)));
   const [st, setSt] = useState<State | null>(null);
   const [url, setUrl] = useState("https://");
   const [text, setText] = useState("");
@@ -277,6 +280,10 @@ export default function Toolbox() {
           </div>
         </div>
       </Card>
+
+      <div id="broadcast" className="lg:col-span-2 xl:col-span-3">
+        <BroadcastPanel clientIds={sessionIds} />
+      </div>
     </div>
   );
 }
