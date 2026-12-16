@@ -150,3 +150,51 @@ export function parsePackageDump(name: string, out: string) {
 export function shellQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
+
+/** Requested / install-time / runtime permissions from `dumpsys package <pkg>`. */
+export function parsePermissions(dump: string): import("./types").PermissionState[] {
+  const requested: string[] = [];
+  const install = new Map<string, boolean>();
+  const runtime = new Map<string, boolean>();
+  let mode: "req" | "inst" | "rt" | null = null;
+  let indent = 0;
+  for (const raw of dump.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const ind = line.length - line.trimStart().length;
+    if (/^requested permissions:$/.test(trimmed)) (mode = "req"), (indent = ind);
+    else if (/^install permissions:$/.test(trimmed)) (mode = "inst"), (indent = ind);
+    else if (/^runtime permissions:$/.test(trimmed)) (mode = "rt"), (indent = ind);
+    else if (mode && ind <= indent) mode = null;
+    else if (mode) {
+      const m = /^([\w.]+)(?::\s*granted=(true|false))?/.exec(trimmed);
+      if (!m) continue;
+      if (mode === "req") requested.push(m[1]);
+      else (mode === "inst" ? install : runtime).set(m[1], m[2] === "true");
+    }
+  }
+  const names = new Set([...requested, ...install.keys(), ...runtime.keys()]);
+  return [...names]
+    .map((name) => ({ name, runtime: runtime.has(name), granted: runtime.get(name) ?? install.get(name) ?? false }))
+    .sort((a, b) => Number(b.runtime) - Number(a.runtime) || a.name.localeCompare(b.name));
+}
+
+/** `--list-cameras` lines: `--camera-id=0    (back, 4000x3000, fps=[15, 24, 30])` */
+export function parseCameraLine(line: string): import("./types").CameraInfo | undefined {
+  const m = /--camera-id=(\S+)\s+\((\w+),\s*(\d+x\d+)(?:,\s*fps=\[([^\]]*)\])?/.exec(line);
+  if (!m) return undefined;
+  const facing = (["back", "front", "external"].includes(m[2]) ? m[2] : "external") as "back" | "front" | "external";
+  return { id: m[1], facing, size: m[3], fps: (m[4] ?? "").split(",").map((x) => Number(x.trim())).filter((n) => n > 0) };
+}
+
+/** `settings list <ns>` → key/value pairs. */
+export function parseSettings(ns: "global" | "secure" | "system", txt: string): import("./types").SystemSetting[] {
+  const out: import("./types").SystemSetting[] = [];
+  for (const l of txt.split("\n")) {
+    const i = l.indexOf("=");
+    if (i <= 0) continue;
+    out.push({ namespace: ns, key: l.slice(0, i).trim(), value: l.slice(i + 1).replace(/\r$/, "") });
+  }
+  return out;
+}

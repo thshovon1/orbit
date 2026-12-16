@@ -1,27 +1,36 @@
 import { motion } from "motion/react";
-import { ArrowRight, Boxes, Check, FolderOpen, Gauge, Lock, ScreenShare, ScrollText, ShieldCheck, Smartphone, Sparkles, SquareTerminal, Usb, Zap } from "lucide-react";
+import { ArrowRight, Boxes, Camera, Check, Database, FolderOpen, Gauge, Lock, Plug, ScreenShare, ShieldCheck, Smartphone, Sparkles, SquareTerminal, Usb, Wifi, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { connectDemo, connectUsbDevice, listKnownDevices } from "@/app/connect";
 import { useApp } from "@/app/store";
-import { Badge, Button, Card, cx } from "@/ui/kit";
+import { Badge, Button, Card, cx, Dialog } from "@/ui/kit";
+import { WirelessConnect } from "./Wireless";
 
 type Known = Awaited<ReturnType<typeof listKnownDevices>>[number];
 
-const FEATURES = [
-  { icon: ScreenShare, title: "Mirror & control", body: "scrcpy 3.3 over WebCodecs: touch, scroll, keyboard, clipboard, rotate, record." },
-  { icon: Boxes, title: "Smart debloater", body: "Every package tiered Safe → Core, with batch actions and one-click undo." },
-  { icon: FolderOpen, title: "File manager", body: "Drag-and-drop uploads, downloads, previews, rename and folders." },
-  { icon: SquareTerminal, title: "Real terminal", body: "Full PTY shell with xterm, resize, history and quick commands." },
-  { icon: ScrollText, title: "Logcat studio", body: "Virtualised live log with level, tag, PID and regex filters." },
+const FEATURES: { icon: typeof Boxes; title: string; body: string; route?: "fastboot" | "drivers" | "catalog" }[] = [
+  { icon: ScreenShare, title: "Mirror with audio", body: "scrcpy 3.3 over WebCodecs: touch, keys, clipboard, Opus audio, recording." },
+  { icon: Camera, title: "Phone as webcam", body: "Any lens up to 4K, studio effects, PiP and a clean feed for Meet, Zoom or OBS." },
+  { icon: Zap, title: "Fastboot flasher", body: "Images, factory zips, A/B slots, boot, erase, unlock — straight over WebUSB.", route: "fastboot" },
+  { icon: Boxes, title: "Debloater & APKs", body: "Tiered package safety, undo journal, split-APK bundles, backups, permissions." },
+  { icon: Plug, title: "Driver doctor", body: "Live USB inspector, Windows driver script, Linux udev rules, fixes.", route: "drivers" },
+  { icon: Database, title: "42k-device catalog", body: "Every Play-certified model and codename, plus unlock policy and boot keys.", route: "catalog" },
+  { icon: FolderOpen, title: "Files & system", body: "File manager, settings database editor, properties and hardware features." },
+  { icon: SquareTerminal, title: "Shell & logcat", body: "Full PTY terminal and a 50k-line virtualised log with live filters." },
   { icon: Gauge, title: "Live telemetry", body: "CPU, per-core clocks, memory, thermals, battery current, processes." },
 ];
 
 export function Welcome() {
   const connecting = useApp((s) => s.connecting);
+  const navigate = useApp((s) => s.navigate);
   const [known, setKnown] = useState<Known[]>([]);
+  const [wifi, setWifi] = useState(false);
   const supported = typeof navigator !== "undefined" && "usb" in navigator;
   useEffect(() => {
     void listKnownDevices().then(setKnown);
+    const open = () => setWifi(true);
+    addEventListener("orbit:wifi", open);
+    return () => removeEventListener("orbit:wifi", open);
   }, []);
 
   return (
@@ -37,8 +46,8 @@ export function Welcome() {
             <span className="text-fg">in a browser tab.</span>
           </h2>
           <p className="mt-5 max-w-xl text-[16px] leading-relaxed text-muted">
-            Orbit speaks ADB directly over WebUSB. Plug in a phone and mirror its screen, clean out bloat, move files, read logs and open a shell. Nothing to install and no background service. Your data
-            stays on the cable.
+            Orbit speaks ADB and fastboot directly over WebUSB. Mirror with sound, turn the phone into a 4K webcam, debloat, flash firmware, move files, read logs and open a shell. Nothing to install
+            and no background service. Your data stays on the cable.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button variant="primary" size="lg" onClick={() => connectUsbDevice()} loading={connecting?.stage === "picking" || connecting?.stage === "authorizing"} icon={<Usb className="size-[18px]" />} disabled={!supported}>
@@ -48,6 +57,26 @@ export function Welcome() {
               Try the demo device
             </Button>
           </div>
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => setWifi(true)}>
+              <Wifi className="size-4 text-accent" /> Connect over Wi-Fi
+            </button>
+            <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => navigate("fastboot")}>
+              <Zap className="size-4 text-accent" /> Phone in fastboot mode
+            </button>
+            <button className="flex items-center gap-1.5 text-muted hover:text-fg" onClick={() => navigate("drivers")}>
+              <Plug className="size-4 text-accent" /> Connection problems?
+            </button>
+          </div>
+          <Dialog open={wifi} onClose={() => setWifi(false)}>
+            <div className="p-6">
+              <div className="mb-1 flex items-center gap-2 text-lg font-semibold">
+                <Wifi className="size-5 text-accent" /> Connect over Wi-Fi
+              </div>
+              <p className="mb-4 text-sm text-muted">Wireless ADB through Orbit Bridge, a 200-line local relay.</p>
+              <WirelessConnect compact onConnected={() => setWifi(false)} />
+            </div>
+          </Dialog>
           {connecting?.stage === "authorizing" && (
             <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-5 flex items-center gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--a)_35%,transparent)] bg-[color-mix(in_oklab,var(--a)_10%,transparent)] px-4 py-3 text-sm">
               <Smartphone className="size-4 text-accent" />
@@ -75,7 +104,7 @@ export function Welcome() {
         <OrbitArt />
       </div>
 
-      <div className="mt-14 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.15fr]">
+      <div className="mt-14 grid grid-cols-1 gap-4 lg:grid-cols-[.8fr_1.4fr]">
         <Card className="p-6">
           <div className="mb-4 flex items-center gap-2 text-sm font-semibold">
             <ShieldCheck className="size-4 text-accent" /> Three steps to connect
@@ -103,16 +132,15 @@ export function Welcome() {
             <div className="flex gap-2">
               <Check className="mt-0.5 size-3.5 shrink-0 text-faint" />
               <span>
-                If a desktop <code className="font-mono text-fg">adb</code> server is running, it owns the USB interface. Run <code className="font-mono text-fg">adb kill-server</code> first. On Windows the phone's ADB interface needs
-                the WinUSB-based Google USB Driver.
+                If a desktop <code className="font-mono text-fg">adb</code> server is running, it owns the USB interface. Run <code className="font-mono text-fg">adb kill-server</code> first. Windows 10/11 binds WinUSB to ADB automatically; vendor drivers (Samsung) can block it. See Drivers &amp; setup.
               </span>
             </div>
           </div>
         </Card>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {FEATURES.map((f, i) => (
-            <motion.div key={f.title} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 + i * 0.05, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
-              <Card glow className="h-full p-5">
+            <motion.div key={f.title} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 + i * 0.04, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
+              <Card glow className={cx("h-full p-5", f.route && "cursor-pointer")} onClick={f.route ? () => navigate(f.route!) : undefined}>
                 <f.icon className="mb-3 size-5 text-accent" strokeWidth={1.8} />
                 <div className="text-sm font-semibold">{f.title}</div>
                 <div className="mt-1 text-[13px] leading-relaxed text-muted">{f.body}</div>

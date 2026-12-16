@@ -1,4 +1,4 @@
-export type TransportKind = "usb" | "demo";
+export type TransportKind = "usb" | "tcp" | "demo";
 
 export interface DeviceInfo {
   manufacturer: string;
@@ -85,6 +85,25 @@ export interface PackageDetails {
   dataDir: string;
 }
 
+export interface PermissionState {
+  name: string;
+  granted: boolean;
+  /** Runtime ("dangerous") permissions can be toggled; install-time ones cannot. */
+  runtime: boolean;
+}
+
+export interface ApkFile {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export interface SystemSetting {
+  namespace: "global" | "secure" | "system";
+  key: string;
+  value: string;
+}
+
 export type PackageAction = "disable" | "enable" | "uninstall" | "restore" | "force-stop" | "clear-data" | "launch";
 
 export interface FileEntry {
@@ -123,6 +142,42 @@ export interface MirrorOptions {
   bitRate: number;
   maxFps: number;
   turnScreenOff: boolean;
+  /** Forward device audio (Android 11+). */
+  audio?: boolean;
+}
+
+export interface CameraInfo {
+  id: string;
+  facing: "back" | "front" | "external";
+  /** Largest sensor output, e.g. "4000x3000". */
+  size: string;
+  fps: number[];
+}
+
+export interface CameraOptions {
+  cameraId?: string;
+  facing?: CameraInfo["facing"];
+  /** e.g. "1920x1080"; omitted = let the device pick within maxSize. */
+  size?: string;
+  maxSize?: number;
+  fps?: number;
+  bitRate: number;
+  /** Capture the phone microphone too. */
+  mic?: boolean;
+  /** Aspect ratio hint such as "16:9" or "4:3" (used when size is omitted). */
+  aspect?: string;
+}
+
+/** Output side of a forwarded audio stream. */
+export interface AudioOut {
+  readonly analyser: AnalyserNode;
+  /** A MediaStream carrying the audio, for recording alongside the video. */
+  readonly stream: MediaStream;
+  readonly codec: string;
+  volume: number;
+  muted: boolean;
+  /** Buffered latency, seconds. */
+  latency(): number;
 }
 
 export interface MirrorStats {
@@ -134,10 +189,21 @@ export interface MirrorStats {
   codec: string;
 }
 
-export interface MirrorSession {
+/** A decoded video stream (screen or camera). */
+export interface VideoSession {
   readonly canvas: HTMLCanvasElement;
   readonly size: { width: number; height: number };
+  readonly audio: AudioOut | null;
+  /** Why audio is unavailable when it was requested, if known. */
+  readonly audioError?: string;
   onResize(cb: (w: number, h: number) => void): () => void;
+  snapshot(): Promise<Blob | undefined>;
+  stats(): MirrorStats;
+  readonly ended: Promise<void>;
+  stop(): Promise<void>;
+}
+
+export interface MirrorSession extends VideoSession {
   touch(action: "down" | "move" | "up", x: number, y: number, pointer?: number): void;
   scroll(x: number, y: number, dx: number, dy: number): void;
   key(key: NavKey): void;
@@ -147,11 +213,9 @@ export interface MirrorSession {
   notifications(open: boolean): void;
   screenPower(on: boolean): void;
   setClipboard(text: string): void;
-  snapshot(): Promise<Blob | undefined>;
-  stats(): MirrorStats;
-  readonly ended: Promise<void>;
-  stop(): Promise<void>;
 }
+
+export type CameraSession = VideoSession;
 
 export interface Progress {
   sent: number;
@@ -179,6 +243,18 @@ export interface DeviceClient {
   packageDetails(name: string): Promise<PackageDetails>;
   packageAction(name: string, action: PackageAction, system?: boolean): Promise<string>;
   installApk(file: File, onProgress?: (p: Progress) => void): Promise<string>;
+  /** Install a split app: several .apk files committed as one session. */
+  installSplitApks(files: File[], onProgress?: (p: Progress) => void): Promise<string>;
+  /** Paths of the base + split APKs of an installed package. */
+  apkFiles(name: string): Promise<ApkFile[]>;
+  permissions(name: string): Promise<PermissionState[]>;
+  setPermission(name: string, permission: string, grant: boolean): Promise<void>;
+  props(): Promise<Record<string, string>>;
+  settingsList(): Promise<SystemSetting[]>;
+  putSetting(s: SystemSetting): Promise<void>;
+  features(): Promise<string[]>;
+  listCameras(): Promise<CameraInfo[]>;
+  camera(opts: CameraOptions): Promise<CameraSession>;
   ls(path: string): Promise<FileEntry[]>;
   pull(path: string, onProgress?: (p: Progress) => void): Promise<Blob>;
   push(dir: string, file: File, onProgress?: (p: Progress) => void): Promise<void>;

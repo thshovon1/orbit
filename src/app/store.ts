@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { DeviceClient, DeviceInfo, Vitals } from "@/device/types";
+import type { FastbootClient } from "@/device/fastboot";
 
 /* ------------------------------ settings ------------------------------ */
 export type Theme = "dark" | "light" | "system";
@@ -15,6 +16,9 @@ export interface Settings {
   mirrorQuality: "fast" | "balanced" | "crisp" | "native";
   mirrorFps: number;
   showTouches: boolean;
+  mirrorAudio: boolean;
+  bridgeUrl: string;
+  recentHosts: string[];
   set: (patch: Partial<Omit<Settings, "set">>) => void;
 }
 
@@ -29,6 +33,9 @@ export const useSettings = create<Settings>()(
       mirrorQuality: "balanced",
       mirrorFps: 60,
       showTouches: true,
+      mirrorAudio: true,
+      bridgeUrl: "",
+      recentHosts: [],
       set: (patch) => set(patch),
     }),
     { name: "orbit.settings", version: 1 },
@@ -43,7 +50,7 @@ export function applyTheme(theme: Theme, accent: Accent) {
 }
 
 /* ------------------------------ routing ------------------------------ */
-export const ROUTES = ["overview", "mirror", "apps", "files", "shell", "logcat", "performance", "toolbox", "settings"] as const;
+export const ROUTES = ["overview", "mirror", "camera", "apps", "files", "shell", "logcat", "performance", "system", "toolbox", "fastboot", "drivers", "catalog", "settings"] as const;
 export type Route = (typeof ROUTES)[number];
 
 function routeFromHash(): Route {
@@ -235,5 +242,11 @@ function stopSampler(id: string) {
 }
 
 /* ------------------------------ selectors ------------------------------ */
+/* ------------------------------ fastboot ------------------------------ */
+export const useFastboot = create<{ client: FastbootClient | null; set: (c: FastbootClient | null) => void }>()((set) => ({
+  client: null,
+  set: (client) => set({ client }),
+}));
+
 export const useActive = () => useApp((s) => (s.activeId ? s.sessions[s.activeId] : undefined));
 export const useActiveClient = () => useApp((s) => (s.activeId ? s.sessions[s.activeId]?.client : undefined));

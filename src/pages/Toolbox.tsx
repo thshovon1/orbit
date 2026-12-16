@@ -1,3 +1,4 @@
+import { WirelessConnect } from "@/shell/Wireless";
 import { BatteryMedium, Cable, Globe, Monitor, Moon, Power, Send, Sparkles, Wifi, Wrench, Zap } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast, useActive, withToast } from "@/app/store";
@@ -94,10 +95,10 @@ export default function Toolbox() {
     if (!client) return;
     const out = await client.shell("ip -4 addr show wlan0 2>/dev/null | grep -m1 inet");
     const ip = /inet\s+([\d.]+)/.exec(out)?.[1] ?? null;
-    if (!(await confirmDialog({ title: "Enable ADB over Wi-Fi?", body: "adbd will restart listening on TCP port 5555 and this USB session will drop. Connect from a desktop with adb connect.", confirm: "Enable" }))) return;
+    if (!(await confirmDialog({ title: "Enable ADB over Wi-Fi?", body: "adbd will restart listening on TCP port 5555 and this USB session will drop. Reconnect with Orbit Bridge (or desktop adb connect).", confirm: "Enable" }))) return;
     await client.shell("setprop service.adb.tcp.port 5555; stop adbd; start adbd").catch(() => {});
     setWifiIp(ip ?? "unknown");
-    toast({ tone: "success", title: "Wireless ADB enabled", body: ip ? `adb connect ${ip}:5555` : "Find the IP in Wi-Fi settings" });
+    toast({ tone: "success", title: "Wireless ADB enabled", body: ip ? `Phone is at ${ip}:5555. Unplug and connect over Wi-Fi.` : "Find the IP in Wi-Fi settings" });
   };
 
   if (!s) return null;
@@ -253,17 +254,27 @@ export default function Toolbox() {
         </div>
       </Card>
 
-      <Card>
-        <CardHeader icon={<Wifi />} title="Wireless ADB" subtitle="Hand off to desktop adb over Wi-Fi" />
-        <div className="space-y-3 px-5 pb-5 text-sm">
-          <p className="text-muted">Browsers can't open raw TCP sockets, so Orbit stays on USB. This switches adbd to port 5555 for desktop tools and scripts.</p>
-          {wifiIp ? (
-            <code className="block rounded-xl border border-line bg-panel-2 px-3 py-2 font-mono text-[13px]">adb connect {wifiIp}:5555</code>
-          ) : (
-            <Button onClick={enableWireless} icon={<Wifi className="size-4" />}>
-              Enable on port 5555
-            </Button>
-          )}
+      <Card id="wireless" className="lg:col-span-2">
+        <CardHeader icon={<Wifi />} title="Wireless ADB" subtitle="Cut the cable: switch this phone to Wi-Fi, then reconnect through Orbit Bridge" />
+        <div className="grid gap-5 px-5 pb-5 text-sm md:grid-cols-[1fr_1.3fr]">
+          <div className="space-y-3">
+            <div className="font-medium">1 · Turn on wireless ADB</div>
+            <p className="text-muted">adbd restarts listening on TCP port 5555. The USB session drops; unplug and reconnect over Wi-Fi.</p>
+            {wifiIp ? (
+              <div className="rounded-xl border border-line bg-panel-2 px-3 py-2.5">
+                <div className="text-xs text-faint">Phone address</div>
+                <div className="font-mono text-[14px]">{wifiIp}:5555</div>
+              </div>
+            ) : (
+              <Button onClick={enableWireless} icon={<Wifi className="size-4" />} disabled={s.client.transport === "tcp"}>
+                {s.client.transport === "tcp" ? "Already on Wi-Fi" : "Enable on port 5555"}
+              </Button>
+            )}
+          </div>
+          <div>
+            <div className="mb-2 font-medium">2 · Connect over Wi-Fi</div>
+            <WirelessConnect defaultHost={wifiIp && wifiIp !== "unknown" ? `${wifiIp}:5555` : undefined} />
+          </div>
         </div>
       </Card>
     </div>

@@ -2,7 +2,7 @@ import { Adb, AdbDaemonTransport, LinuxFileType } from "@yume-chan/adb";
 import type { AdbSync } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
-import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
+import { AdbScrcpyClient, AdbScrcpyExitedError, AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
 import {
   AndroidKeyCode,
   AndroidKeyEventAction,
@@ -12,8 +12,13 @@ import {
   ScrcpyPointerId,
 } from "@yume-chan/scrcpy";
 import { BitmapVideoFrameRenderer, WebCodecsVideoDecoder, WebGLVideoFrameRenderer } from "@yume-chan/scrcpy-decoder-webcodecs";
+import { AudioPlayer, audioDecoderSupported, pumpAudio } from "./audio";
+import { buildBridgeUrl, openWsConnection } from "./ws-transport";
 import {
   parseBattery,
+  parseCameraLine,
+  parsePermissions,
+  parseSettings,
   parseCpuStat,
   parseDf,
   parseGetprop,
@@ -26,7 +31,15 @@ import {
 } from "./parse";
 import { socName } from "./soc";
 import type {
+  ApkFile,
   AppPackage,
+  CameraInfo,
+  CameraOptions,
+  CameraSession,
+  MirrorStats,
+  PermissionState,
+  SystemSetting,
+  VideoSession,
   DeviceClient,
   DeviceInfo,
   FileEntry,
@@ -74,8 +87,23 @@ export async function connectUsb(device: AdbDaemonWebUsbDevice): Promise<AdbDevi
     throw e;
   }
   const transport = await AdbDaemonTransport.authenticate({ serial: device.serial, connection, credentialStore });
-  return new AdbDeviceClient(new Adb(transport), device.name);
+  return new AdbDeviceClient(new Adb(transport), device.name, "usb");
 }
+
+/** Wireless ADB (adb tcpip) through the Orbit Bridge WebSocket relay. */
+export async function connectTcp(bridge: string, host: string, port = 5555): Promise<AdbDeviceClient> {
+  const ws = await openWsConnection(buildBridgeUrl(bridge, host, port));
+  try {
+    const transport = await AdbDaemonTransport.authenticate({ serial: `${host}:${port}`, connection: ws.connection, credentialStore });
+    return new AdbDeviceClient(new Adb(transport), `${host}:${port}`, "tcp");
+  } catch (e) {
+    ws.close();
+    throw e;
+  }
+}
+
+const SCRCPY_VERSION = "3.3.3";
+const serverPushedFor = new WeakSet<Adb>();
 
 const enc = new TextEncoder();
 
@@ -92,7 +120,6 @@ async function readAll(stream: ReadableStream<Uint8Array>, onChunk?: (n: number)
 }
 
 export class AdbDeviceClient implements DeviceClient {
-  readonly transport = "usb" as const;
   readonly id: string;
   readonly serial: string;
   readonly disconnected: Promise<void>;
@@ -101,9 +128,10 @@ export class AdbDeviceClient implements DeviceClient {
   constructor(
     readonly adb: Adb,
     readonly usbName: string,
+    readonly transport: "usb" | "tcp",
   ) {
     this.serial = adb.serial;
-    this.id = `usb:${adb.serial}`;
+    this.id = `${transport}:${adb.serial}`;
     this.disconnected = adb.disconnected;
   }
 
@@ -431,25 +459,152 @@ export class AdbDeviceClient implements DeviceClient {
     });
   }
 
-  async mirror(opts: MirrorOptions): Promise<MirrorSession> {
-    if (!WebCodecsVideoDecoder.isSupported) throw new Error("This browser has no WebCodecs support. Use a recent Chromium browser.");
+
+  async installSplitApks(files: File[], onProgress?: (p: Progress) => void): Promise<string> {
+    if (files.length === 1) return this.installApk(files[0], onProgress);
+    const total = files.reduce((a, f) => a + f.size, 0);
+    const stamp = Date.now();
+    const remote: string[] = [];
+    let done = 0;
+    try {
+      for (const [i, f] of files.entries()) {
+        const path = `/data/local/tmp/orbit_${stamp}_${i}.apk`;
+        await this.#withSync((sync) =>
+          sync.write({ filename: path, file: this.#progressStream(f, (p) => onProgress?.({ sent: done + p.sent, total })) as never, permission: 0o644 }),
+        );
+        done += f.size;
+        remote.push(path);
+      }
+      const created = await this.shell(`pm install-create -r -t -S ${total}`);
+      const sid = /\[(\d+)\]/.exec(created)?.[1];
+      if (!sid) throw new Error(created.trim() || "pm install-create failed");
+      for (const [i, path] of remote.entries()) {
+        const out = await this.shell(`pm install-write -S ${files[i].size} ${sid} ${i}_split.apk ${path}`);
+        if (!/Success/i.test(out)) {
+          await this.shell(`pm install-abandon ${sid}`).catch(() => "");
+          throw new Error(out.trim() || `Writing split ${i} failed`);
+        }
+      }
+      const out = (await this.shell(`pm install-commit ${sid}`)).trim();
+      if (!/Success/.test(out)) throw new Error(out || "Install failed");
+      return out;
+    } finally {
+      if (remote.length) void this.shell(`rm -f ${remote.join(" ")}`).catch(() => {});
+    }
+  }
+
+  async apkFiles(name: string): Promise<ApkFile[]> {
+    const out = await this.shell(`pm path ${shellQuote(name)}`);
+    const paths = out.split("\n").map((l) => l.trim().replace(/^package:/, "")).filter((l) => l.endsWith(".apk"));
+    if (!paths.length) throw new Error(out.trim() || "No APK found");
+    return this.#withSync(async (sync) => {
+      const res: ApkFile[] = [];
+      for (const path of paths) {
+        const st = await sync.lstat(path).catch(() => undefined);
+        res.push({ path, name: path.slice(path.lastIndexOf("/") + 1), size: st ? Number(st.size) : 0 });
+      }
+      return res;
+    });
+  }
+
+  async permissions(name: string): Promise<PermissionState[]> {
+    return parsePermissions(await this.shell(`dumpsys package ${shellQuote(name)}`));
+  }
+
+  async setPermission(name: string, permission: string, grant: boolean) {
+    const out = (await this.shell(`pm ${grant ? "grant" : "revoke"} ${shellQuote(name)} ${shellQuote(permission)}`)).trim();
+    if (out) throw new Error(out.split("\n").find((l) => /Exception|Error|not/i.test(l)) ?? out);
+  }
+
+  async props() {
+    return parseGetprop(await this.shell("getprop"));
+  }
+
+  async settingsList(): Promise<SystemSetting[]> {
+    const s = sections(await this.shell("echo @@global; settings list global; echo @@secure; settings list secure; echo @@system; settings list system"));
+    return [...parseSettings("global", s.global ?? ""), ...parseSettings("secure", s.secure ?? ""), ...parseSettings("system", s.system ?? "")];
+  }
+
+  async putSetting({ namespace, key, value }: SystemSetting) {
+    const out = (await this.shell(`settings put ${namespace} ${shellQuote(key)} ${shellQuote(value)}`)).trim();
+    if (out) throw new Error(out);
+  }
+
+  async features() {
+    const out = await this.shell("pm list features");
+    return out
+      .split("\n")
+      .map((l) => l.trim().replace(/^feature:/, ""))
+      .filter(Boolean)
+      .sort();
+  }
+
+  async #pushServer() {
+    if (serverPushedFor.has(this.adb)) return;
     const server = await fetch(`${import.meta.env.BASE_URL}scrcpy-server`);
     if (!server.ok || !server.body) throw new Error("Could not load the bundled scrcpy server.");
     await AdbScrcpyClient.pushServer(this.adb, server.body as never);
+    serverPushedFor.add(this.adb);
+  }
 
+  async listCameras(): Promise<CameraInfo[]> {
+    if (this.#sdk && this.#sdk < 31) throw new Error("Camera streaming needs Android 12 or newer.");
+    await this.#pushServer();
+    const options = new AdbScrcpyOptionsLatest({ listCameras: true, video: false, audio: false, control: false, logLevel: "info" } as never, { version: SCRCPY_VERSION });
+    try {
+      const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
+      await client.close();
+      return [];
+    } catch (e) {
+      if (e instanceof AdbScrcpyExitedError) {
+        const cams = e.output.map(parseCameraLine).filter((c): c is CameraInfo => !!c);
+        if (!cams.length && e.output.some((l) => /ERROR/.test(l))) throw new Error(e.output.filter((l) => /ERROR|Exception/.test(l)).join(" ").slice(0, 300));
+        return cams;
+      }
+      throw e;
+    }
+  }
+
+  async camera(opts: CameraOptions): Promise<CameraSession> {
+    if (this.#sdk && this.#sdk < 31) throw new Error("Camera streaming needs Android 12 or newer.");
+    const { session } = await this.#startStream(
+      {
+        videoSource: "camera",
+        cameraId: opts.cameraId,
+        cameraFacing: opts.cameraId ? undefined : opts.facing,
+        cameraSize: opts.size,
+        cameraAr: opts.size ? undefined : opts.aspect,
+        maxSize: opts.size ? 0 : (opts.maxSize ?? 1920),
+        cameraFps: opts.fps,
+        videoBitRate: opts.bitRate,
+        audio: !!opts.mic,
+        audioSource: "mic",
+        control: false,
+      },
+      !!opts.mic,
+      "Camera",
+    );
+    return session;
+  }
+
+  /** Start scrcpy, wire up the video decoder and (optionally) audio. */
+  async #startStream(init: Record<string, unknown>, wantAudio: boolean, label: string) {
+    if (!WebCodecsVideoDecoder.isSupported) throw new Error("This browser has no WebCodecs support. Use a recent Chromium browser.");
+    await this.#pushServer();
+    if (!this.#sdk) await this.info().catch(() => {});
+    const audio = wantAudio && this.#sdk >= 30;
+    const audioCodec = audioDecoderSupported() ? "opus" : "raw";
     const options = new AdbScrcpyOptionsLatest(
       {
-        audio: false,
-        control: true,
-        maxSize: opts.maxSize,
-        videoBitRate: opts.bitRate,
-        maxFps: opts.maxFps,
         stayAwake: true,
         powerOffOnClose: false,
         clipboardAutosync: false,
         logLevel: "info",
-      },
-      { version: "3.3.3" },
+        ...init,
+        audio,
+        audioCodec,
+      } as never,
+      { version: SCRCPY_VERSION },
     );
     const client = await AdbScrcpyClient.start(this.adb, DefaultServerPath, options);
     const video = await client.videoStream;
@@ -458,8 +613,14 @@ export class AdbDeviceClient implements DeviceClient {
     const decoder = new WebCodecsVideoDecoder({ codec: video.metadata.codec, renderer });
     void video.stream.pipeTo(decoder.writable as never).catch(() => {});
     const canvas = renderer.canvas as HTMLCanvasElement;
-    const controller = client.controller!;
-    if (opts.turnScreenOff) void controller.setScreenPowerMode(AndroidScreenPowerMode.Off);
+
+    let player: AudioPlayer | null = null;
+    let audioError: string | undefined = wantAudio && !audio ? "Audio forwarding needs Android 11 or newer." : undefined;
+    const audioMeta = audio ? await client.audioStream : undefined;
+    if (audioMeta?.type === "success") {
+      player = new AudioPlayer(audioCodec === "opus" ? "Opus · WebCodecs" : "PCM s16le");
+      void pumpAudio(audioMeta.stream as never, audioCodec, player);
+    } else if (audioMeta?.type === "errored") audioError = "The device refused audio capture (some OEM builds block it).";
 
     const size = { width: video.width || 1, height: video.height || 1 };
     const listeners = new Set<(w: number, h: number) => void>();
@@ -468,10 +629,51 @@ export class AdbDeviceClient implements DeviceClient {
       size.height = height;
       listeners.forEach((l) => l(width, height));
     });
-
     let lastFrames = 0;
     let lastAt = performance.now();
     let fps = 0;
+    const session: VideoSession = {
+      canvas,
+      size,
+      audio: player,
+      audioError,
+      onResize(cb) {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+      snapshot: () => decoder.snapshot(),
+      stats(): MirrorStats {
+        const now = performance.now();
+        if (now - lastAt >= 900) {
+          fps = ((decoder.framesRendered - lastFrames) * 1000) / (now - lastAt);
+          lastFrames = decoder.framesRendered;
+          lastAt = now;
+        }
+        return { fps, frames: decoder.framesRendered, dropped: decoder.framesSkipped, width: size.width, height: size.height, codec: `${label} · H.264 · WebCodecs` };
+      },
+      ended: client.exited,
+      async stop() {
+        try {
+          await client.close();
+        } finally {
+          decoder.dispose();
+          await player?.close();
+        }
+      },
+    };
+    return { client, session };
+  }
+
+  async mirror(opts: MirrorOptions): Promise<MirrorSession> {
+    const { client, session } = await this.#startStream(
+      { control: true, maxSize: opts.maxSize, videoBitRate: opts.bitRate, maxFps: opts.maxFps },
+      !!opts.audio,
+      "Screen",
+    );
+    const size = session.size;
+    const controller = client.controller!;
+    if (opts.turnScreenOff) void controller.setScreenPowerMode(AndroidScreenPowerMode.Off);
+
     const keyMap: Record<NavKey, number> = {
       back: AndroidKeyCode.AndroidBack,
       home: AndroidKeyCode.AndroidHome,
@@ -489,12 +691,7 @@ export class AdbDeviceClient implements DeviceClient {
     const actionMap = { down: AndroidMotionEventAction.Down, move: AndroidMotionEventAction.Move, up: AndroidMotionEventAction.Up } as const;
 
     return {
-      canvas,
-      size,
-      onResize(cb) {
-        listeners.add(cb);
-        return () => listeners.delete(cb);
-      },
+      ...session,
       touch(action, x, y) {
         void controller
           .injectTouch({
@@ -528,24 +725,6 @@ export class AdbDeviceClient implements DeviceClient {
       notifications: (open) => void (open ? controller.expandNotificationPanel() : controller.collapseNotificationPanel()).catch(() => {}),
       screenPower: (on) => void controller.setScreenPowerMode(on ? AndroidScreenPowerMode.Normal : AndroidScreenPowerMode.Off).catch(() => {}),
       setClipboard: (content) => void controller.setClipboard({ sequence: 0n, paste: true, content }).catch(() => {}),
-      snapshot: () => decoder.snapshot(),
-      stats() {
-        const now = performance.now();
-        if (now - lastAt >= 900) {
-          fps = ((decoder.framesRendered - lastFrames) * 1000) / (now - lastAt);
-          lastFrames = decoder.framesRendered;
-          lastAt = now;
-        }
-        return { fps, frames: decoder.framesRendered, dropped: decoder.framesSkipped, width: size.width, height: size.height, codec: "H.264 · WebCodecs" };
-      },
-      ended: client.exited,
-      async stop() {
-        try {
-          await client.close();
-        } finally {
-          decoder.dispose();
-        }
-      },
     };
   }
 

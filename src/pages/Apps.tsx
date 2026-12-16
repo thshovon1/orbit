@@ -4,8 +4,8 @@ import { Ban, Boxes, Check, CircleSlash, Download, History, Info, Package, Play,
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast, useActive, useSettings, withToast } from "@/app/store";
 import { knowledgeOf, TIER_META, type Tier } from "@/device/knowledge";
-import type { AppPackage, PackageAction, PackageDetails } from "@/device/types";
-import { Badge, Button, Card, confirmDialog, cx, download, Drawer, Empty, hashHue, SearchInput, Segmented, Skeleton, type Tone } from "@/ui/kit";
+import type { AppPackage, PackageAction, PackageDetails, PermissionState } from "@/device/types";
+import { Badge, Button, Card, confirmDialog, cx, download, Drawer, Empty, formatBytes, hashHue, SearchInput, Segmented, Skeleton, Switch, type Tone } from "@/ui/kit";
 
 type Scope = "all" | "user" | "system" | "disabled" | "removed";
 interface Row extends AppPackage {
@@ -163,14 +163,35 @@ export default function Apps() {
     void load();
   };
 
-  const installFiles = async (files: FileList | File[]) => {
+  const installFiles = async (list: FileList | File[]) => {
     if (!client) return;
-    for (const f of Array.from(files)) {
-      if (!/\.apk$/i.test(f.name)) {
-        toast({ tone: "warn", title: `${f.name} is not an APK` });
-        continue;
-      }
-      await withToast(`Installing ${f.name}…`, (p) => client.installApk(f, (x) => p(x.sent / x.total)), `Installed ${f.name}`);
+    const files = Array.from(list);
+    const { expandBundle, isBundle, looksLikeSplitSet } = await import("@/device/bundles");
+    const abis = s?.info?.abi ? [s.info.abi, ...(s.info.abi.includes("64") ? ["armeabi-v7a"] : [])] : ["arm64-v8a"];
+    // base.apk + split_*.apk picked together → one split install session
+    if (looksLikeSplitSet(files)) {
+      await withToast(`Installing ${files.length} split APKs…`, (p) => client.installSplitApks(files, (x) => p(x.sent / x.total)), (r) => `Installed split app · ${r}`);
+      return void load();
+    }
+    for (const f of files) {
+      if (isBundle(f.name) || /\.zip$/i.test(f.name)) {
+        await withToast(
+          `Installing ${f.name}…`,
+          async (p) => {
+            const b = await expandBundle(f, abis);
+            const r = await client.installSplitApks(b.apks, (x) => p((x.sent / x.total) * (b.obbs.length ? 0.8 : 1)));
+            for (const [i, o] of b.obbs.entries()) {
+              const dir = o.devicePath.slice(0, o.devicePath.lastIndexOf("/"));
+              await client.mkdir(dir).catch(() => {});
+              await client.push(dir, o.file, (x) => p(0.8 + ((i + x.sent / x.total) / b.obbs.length) * 0.2));
+            }
+            return `${b.apks.length} APK${b.apks.length > 1 ? "s" : ""}${b.obbs.length ? ` + ${b.obbs.length} OBB` : ""}${b.skipped.length ? ` (skipped ${b.skipped.length} other-ABI split${b.skipped.length > 1 ? "s" : ""})` : ""} · ${r}`;
+          },
+          (r) => `Installed ${f.name} · ${r}`,
+        );
+      } else if (/\.apk$/i.test(f.name)) {
+        await withToast(`Installing ${f.name}…`, (p) => client.installApk(f, (x) => p(x.sent / x.total)), `Installed ${f.name}`);
+      } else toast({ tone: "warn", title: `${f.name} is not an APK or app bundle` });
     }
     void load();
   };
@@ -239,7 +260,7 @@ export default function Apps() {
             <Button size="sm" variant="primary" icon={<Upload className="size-3.5" />} onClick={() => fileRef.current?.click()}>
               Install APK
             </Button>
-            <input ref={fileRef} type="file" accept=".apk" multiple hidden onChange={(e) => e.target.files && void installFiles(e.target.files)} />
+            <input ref={fileRef} type="file" accept=".apk,.apks,.xapk,.apkm" multiple hidden onChange={(e) => e.target.files && void installFiles(e.target.files)} />
           </div>
         </div>
 
@@ -482,19 +503,118 @@ function AppDrawer({ row, onClose, onAction }: { row: Row | null; onClose: () =>
               ))}
             </dl>
           </div>
-          <div>
-            <div className="mb-2 text-xs font-medium tracking-wide text-faint uppercase">Permissions {d && `· ${d.permissions.length}`}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {d?.permissions.map((p) => (
-                <span key={p} className="rounded-md border border-line bg-panel-2 px-2 py-1 font-mono text-[11px] text-muted">
-                  {p.replace(/^android\.permission\./, "")}
-                </span>
-              ))}
-              {!d && <Skeleton className="h-16 w-full" />}
-            </div>
-          </div>
+          <SaveApk row={row} version={d?.versionName} />
+          <PermissionsPanel name={row.name} />
         </div>
       )}
     </Drawer>
+  );
+}
+
+/* ---------------------------------------------------------------- APK backup */
+function SaveApk({ row, version }: { row: Row; version?: string }) {
+  const s = useActive();
+  const [files, setFiles] = useState<{ name: string; path: string; size: number }[] | null>(null);
+  useEffect(() => {
+    setFiles(null);
+    if (s) void s.client.apkFiles(row.name).then(setFiles).catch(() => setFiles([]));
+  }, [row.name, s]);
+  const total = files?.reduce((a, f) => a + f.size, 0) ?? 0;
+  const save = async () => {
+    if (!s || !files?.length) return;
+    const base = `${row.name}${version ? `-${version}` : ""}`;
+    await withToast(
+      `Extracting ${row.label}…`,
+      async (p) => {
+        const parts: { name: string; data: Uint8Array }[] = [];
+        let done = 0;
+        for (const f of files) {
+          const blob = await s.client.pull(f.path, (x) => p((done + x.sent) / Math.max(1, total)));
+          done += f.size;
+          parts.push({ name: f.name, data: new Uint8Array(await blob.arrayBuffer()) });
+        }
+        if (parts.length === 1) download(new Blob([parts[0].data as BlobPart], { type: "application/vnd.android.package-archive" }), `${base}.apk`);
+        else {
+          const { packApks } = await import("@/device/bundles");
+          download(await packApks(parts), `${base}.apks`);
+        }
+      },
+      files.length > 1 ? `Saved ${base}.apks (${files.length} splits)` : `Saved ${base}.apk`,
+    );
+  };
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-panel-2 p-3.5">
+      <Download className="size-4 shrink-0 text-accent" />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium">Back up the APK</div>
+        <div className="text-xs text-faint">{files === null ? "Locating files…" : files.length ? `${files.length > 1 ? `${files.length} split APKs → .apks bundle` : "Single APK"} · ${formatBytes(total)}` : "Not available"}</div>
+      </div>
+      <Button size="sm" onClick={save} disabled={!files?.length}>
+        Save
+      </Button>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- permissions */
+function PermissionsPanel({ name }: { name: string }) {
+  const s = useActive();
+  const [perms, setPerms] = useState<PermissionState[] | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    setPerms(null);
+    if (s) void s.client.permissions(name).then(setPerms).catch(() => setPerms([]));
+  }, [name, s]);
+  const runtime = perms?.filter((p) => p.runtime) ?? [];
+  const install = perms?.filter((p) => !p.runtime) ?? [];
+  const short = (p: string) => p.replace(/^android\.permission\./, "").replace(/^com\.google\.android\./, "g.").replace(/_/g, " ").toLowerCase();
+  const toggle = async (p: PermissionState, grant: boolean) => {
+    if (!s) return;
+    setPending(p.name);
+    try {
+      await s.client.setPermission(name, p.name, grant);
+      setPerms((all) => all?.map((x) => (x.name === p.name ? { ...x, granted: grant } : x)) ?? null);
+      toast({ tone: "success", title: `${grant ? "Granted" : "Revoked"} ${short(p.name)}` });
+    } catch (e) {
+      toast({ tone: "error", title: "Permission change failed", body: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setPending(null);
+    }
+  };
+  return (
+    <div>
+      <div className="mb-2 flex items-center text-xs font-medium tracking-wide text-faint uppercase">
+        Runtime permissions {perms && `· ${runtime.filter((p) => p.granted).length}/${runtime.length} granted`}
+      </div>
+      {!perms ? (
+        <Skeleton className="h-24 w-full" />
+      ) : runtime.length === 0 ? (
+        <div className="rounded-xl border border-line px-3.5 py-3 text-sm text-faint">This app requests no runtime permissions.</div>
+      ) : (
+        <div className="divide-y divide-line rounded-xl border border-line">
+          {runtime.map((p) => (
+            <label key={p.name} className="flex items-center gap-3 px-3.5 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm capitalize">{short(p.name)}</span>
+                <span className="block truncate font-mono text-[10.5px] text-faint">{p.name}</span>
+              </span>
+              {pending === p.name ? <span className="size-4 rounded-full border-2 border-line-2 border-t-[var(--a)] spinner" /> : <Switch checked={p.granted} onChange={(v) => toggle(p, v)} label={`${short(p.name)} permission`} />}
+            </label>
+          ))}
+        </div>
+      )}
+      {install.length > 0 && (
+        <>
+          <div className="mt-4 mb-2 text-xs font-medium tracking-wide text-faint uppercase">Install-time · {install.length}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {install.map((p) => (
+              <span key={p.name} className="rounded-md border border-line bg-panel-2 px-2 py-1 font-mono text-[11px] text-muted" title={p.name}>
+                {p.name.replace(/^android\.permission\./, "")}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }

@@ -2,7 +2,7 @@
 
 A zero-install Android device workbench that runs in the browser. Orbit speaks the ADB protocol directly over **WebUSB**, so there is nothing to install: no desktop `adb`, no background service, and no drivers on macOS, Linux, ChromeOS or Android hosts. Install it as a PWA if you want an app icon.
 
-It was built as a ground-up rethink of Windows-only Electron suites such as [DriverHub](https://github.com/aniketlab/DriverHub). Same job, different architecture: a ~200 KB (gzipped) web app instead of a 100+ MB Windows installer.
+It was built as a ground-up rethink of Windows-only Electron suites such as [DriverHub](https://github.com/aniketlab/DriverHub). Same job, different architecture: a ~200 KB (gzipped) web app instead of a 100+ MB Windows installer, and it works on Windows, macOS, Linux, ChromeOS and even from another Android phone.
 
 ## Features
 
@@ -10,12 +10,19 @@ It was built as a ground-up rethink of Windows-only Electron suites such as [Dri
 |---|---|
 | **Overview** | Model, marketing name, SoC (offline code→name map), Android/API, security patch, bootloader and verified-boot state, A/B slot, kernel, fingerprint. Live battery (level, temperature, voltage, current, watts), CPU, memory, SoC temperature, storage and uptime. |
 | **Mirror** | scrcpy 3.3.3 over hardware-accelerated WebCodecs (WebGL renderer). Multi-touch, wheel scroll, keyboard typing, Ctrl+V clipboard paste, Back/Home/Recents, volume, power, rotate, notification shade, phone-screen-off, show-touches overlay. Quality presets (Fast → Native) and 30–120 fps cap. PNG capture (download + clipboard), MP4/WebM recording, FPS/frames/skipped telemetry, fullscreen. Drop an APK to install it; drop any other file to send it to `/sdcard/Download`. |
-| **Apps** | Virtualised list of every package: user, system, disabled, removed-for-user-0. ~180-entry offline knowledge base tiers each package Safe / Caution / Expert / Core / Unknown, with notes and vendor. Core packages cannot be removed. Batch disable / remove / restore with confirmation. **Per-device change journal with one-click "restore everything".** Details drawer: version, SDK levels, installer, install dates, UID, APK path, permissions; launch, force-stop, clear data. APK install with progress. JSON export. |
+| **Webcam** | Any phone camera (front, back, ultra-wide, external) as a studio webcam via scrcpy's camera source (Android 12+). Resolution, frame rate, aspect, phone mic. Live compositor: mirror, rotate, zoom and pan, exposure, contrast, saturation, warmth, soft vignette, lower-third name tag, framing grid. Photo (full-res PNG), recording with mic audio, picture-in-picture, and a clean-feed window to share into Zoom/Meet/Teams or capture in OBS Virtual Camera. |
+| **Audio** | Device audio forwarding (Android 11+) in Mirror and mic audio in Webcam: Opus decoded with WebCodecs (raw PCM fallback), low-latency Web Audio scheduling with a self-correcting jitter buffer, volume, mute, spectrum meter, included in recordings. |
+| **Wireless ADB** | Switch a USB phone to `adb tcpip`, then connect over Wi-Fi through a tiny zero-dependency bridge (`orbit-bridge.mjs`, one `node` command, token-protected, private networks only). Recent hosts remembered. |
+| **Apps** | Virtualised list of every package: user, system, disabled, removed-for-user-0. ~180-entry offline knowledge base tiers each package Safe / Caution / Expert / Core / Unknown, with notes and vendor. Core packages cannot be removed. Batch disable / remove / restore with confirmation. **Per-device change journal with one-click "restore everything".** Details drawer: version, SDK levels, installer, install dates, UID, APK path, permissions; launch, force-stop, clear data. APK install with progress, including split APK sets and `.apks` / `.xapk` / `.apkm` bundles (picks the right ABI split, pushes XAPK OBB files). Back up any app as `.apk` or packed `.apks`. Runtime permission toggles. JSON export. |
 | **Files** | Sync-protocol browser with places sidebar, editable breadcrumb path, sort, filter, virtualised list. Upload by picker or drag-and-drop with progress; download; rename; new folder; delete. In-app preview of images, video, audio and text. |
 | **Shell** | Real PTY (ADB shell protocol v2) in xterm.js with resize, 10k scrollback, multiple tabs, restart and one-click snippets. Theme follows the app. |
 | **Logcat** | Streams `logcat -v threadtime` into a 50k-line ring buffer, one render per animation frame. Minimum-level filter with counts, text or `/regex/` search, click a tag or PID to filter, pause, follow/jump-to-live, export. |
 | **Performance** | CPU %, memory %, temperature and battery current as live single-series charts with crosshair tooltips. Per-core clock bars. Top-60 process table (CPU or memory sort, filter, force-stop). |
-| **Toolbox** | Reboot to system / recovery / bootloader / fastbootd / sideload / Samsung download / Qualcomm EDL / power off (all confirmed). Animation scales, dark mode, font scale, density presets and reset, screen timeout. Show taps, pointer location, stay awake, layout bounds. Battery simulator (level / unplug / reset). Open a URL or type text on the device. Hand-off to Wi-Fi ADB on port 5555. |
+| **Toolbox** | Reboot to system / recovery / bootloader / fastbootd / sideload / Samsung download / Qualcomm EDL / power off (all confirmed). Animation scales, dark mode, font scale, density presets and reset, screen timeout. Show taps, pointer location, stay awake, layout bounds. Battery simulator (level / unplug / reset). Open a URL or type text on the device. Wireless ADB setup. |
+| **System** | Edit the `global` / `secure` / `system` settings databases with search, labels for well-known keys and confirmation on sensitive namespaces; grouped, searchable system properties; hardware feature list. |
+| **Fastboot** | Full fastboot over WebUSB: `getvar all` table, flash raw or sparse images to any partition and slot (A / B / both) with progress, boot an image without flashing, **flash an OEM factory zip** (Pixel style, with automatic reconnects and optional wipe), set the active slot, erase, bootloader lock/unlock with typed confirmation, reboot to system / bootloader / fastbootd / recovery, and a raw command console. One click from ADB to bootloader. |
+| **Drivers & setup** | Browser readiness check, a phone-side checklist, a live USB inspector that identifies ADB, fastboot, MTP, Samsung Download, Qualcomm EDL and MediaTek modes and says what to do, and per-OS setup: a generated self-elevating PowerShell script that diagnoses Android devices and installs Google's USB driver with SHA-256 verification (Windows), generated udev rules for the vendors you pick (Linux), plus macOS, ChromeOS and Android host notes. Vendor notes for 17 OEMs and a troubleshooting FAQ. |
+| **Device catalog** | 42,666 certified Android devices (55,121 model numbers, 3,919 brands) from Google Play's public device list, searchable offline by name, model number or codename, with the connected phone auto-identified. Per-device codenames, model variants, bootloader-unlock policy, boot-mode key combos, driver and firmware links. Loaded on demand (467 KB gzipped). |
 | **Everywhere** | ⌘K command palette, number-key navigation, multi-device switcher, toasts with live progress, dark / light / system theme, six accents, reduced motion, mobile layout with bottom nav, offline PWA. |
 | **Demo device** | A fully simulated phone (virtual filesystem, packages, logcat, vitals, interactive rendered screen and a mini shell) so every screen can be explored and tested without hardware. |
 
@@ -35,6 +42,27 @@ Connecting a phone:
 3. On **Windows**, the phone's ADB interface must use a WinUSB-based driver (the Google USB Driver works). Many OEM drivers are not WinUSB.
 4. Click **Connect over USB**, pick the phone, tap **Allow** on the phone.
 
+The **Drivers & setup** page walks through all of this per OS and inspects what is plugged in.
+
+### Wireless ADB
+
+Browsers can't open TCP sockets, so Orbit ships a ~200-line WebSocket-to-TCP bridge with no dependencies:
+
+```bash
+node public/bridge/orbit-bridge.mjs          # prints ws://127.0.0.1:15037/?token=…
+```
+
+Paste that URL into **Toolbox → Wireless ADB** (or ⌘K → "Connect over Wi-Fi"), enter the phone's IP, and connect. The bridge only listens on localhost, requires its random token, and only dials private-network addresses unless started with `--any-host`. The phone must have been switched to TCP mode first (Orbit does this over USB with one click, equivalent to `adb tcpip 5555`).
+
+### Device catalog data
+
+`public/data/devices.tsv` is generated from Google Play's supported-devices CSV:
+
+```bash
+curl -o /tmp/supported_devices.csv https://storage.googleapis.com/play_public/supported_devices.csv
+node scripts/build-device-db.mjs /tmp/supported_devices.csv
+```
+
 ## Architecture
 
 ```
@@ -42,7 +70,13 @@ src/
   device/
     types.ts          DeviceClient: the one interface every page uses
     adb-device.ts     Real implementation on Tango ADB (WebUSB, sync, shell v2 PTY, scrcpy)
-    demo-device.ts    Simulated implementation (and demo-screen.ts, the rendered phone UI)
+    demo-device.ts    Simulated implementation (and demo-screen.ts, demo-camera.ts)
+    fastboot.ts       Fastboot client (android-fastboot over WebUSB) and a demo bootloader
+    audio.ts          Opus/PCM decode and jitter-buffered Web Audio player
+    ws-transport.ts   ADB packets over a WebSocket for wireless ADB through the bridge
+    bundles.ts        .apks/.xapk/.apkm unpacking, ABI split selection, .apks packing
+    catalog.ts        Lazy device-catalog loader, search and identification
+    vendors.ts        OEM notes, USB IDs, udev and PowerShell generators
     parse.ts          Parsers for getprop, dumpsys, /proc, df, top, logcat, pm
     knowledge.ts      Package tiers and labels; soc.ts maps SoC codes to names
   app/store.ts        Zustand: sessions, routing, toasts, settings, vitals sampler
@@ -52,15 +86,17 @@ src/
 ```
 
 Performance choices:
-- Each page is its own chunk. The ADB stack only loads when you connect.
+- Each page is its own chunk. The ADB stack only loads when you connect, the fastboot stack only when you enter the bootloader, and the 1.6 MB device catalog only when the catalog or overview needs it.
 - One vitals sampler per device. The active device polls at the configured rate, background devices at a quarter of it, and polling stops while the tab is hidden. Each sample is a single batched shell round-trip.
 - All long lists (apps, files, logcat) are virtualised. Logcat batches lines and renders at most once per frame.
 - Video is decoded by the GPU via WebCodecs and drawn with WebGL.
 
 ## Honest limits
 
-- **Not tested against physical hardware yet.** The real-device code is written against the Tango ADB 2.x and scrcpy 3.3.3 APIs and type-checks cleanly. Every page has been exercised end-to-end in Chromium against the demo device. Run it with a real phone before relying on it.
-- Browsers cannot install Windows drivers, create a virtual webcam, or open raw TCP sockets. That rules out DriverHub's driver installer, its phone-as-webcam feature, and direct wireless ADB. Orbit sidesteps drivers on non-Windows hosts and hands off to desktop adb for Wi-Fi.
-- Fastboot flashing, audio forwarding in Mirror, and a large offline device catalogue are not implemented yet.
+- **Not tested against physical hardware yet.** The real-device code (ADB, scrcpy mirror/camera/audio, fastboot, wireless bridge) is written against the Tango ADB 2.x, scrcpy 3.3.3 and android-fastboot APIs and type-checks cleanly. Every page has been exercised end-to-end in Chromium against the demo device and demo bootloader, and the bridge has been tested against a TCP echo server. Expect fixes on first contact with real phones.
+- **Webcam** is not a system camera driver: a browser can't register one. Share the clean-feed window into a meeting, or capture it in OBS and use OBS Virtual Camera.
+- **Windows drivers** are installed by a generated PowerShell script you run, not from the browser. Samsung's own driver isn't WinUSB-based, so WebUSB can't use it; Zadig fixes that (the Drivers page explains).
+- **Wireless ADB** needs the bridge (one `node` command). Android 11+ pairing-code "Wireless debugging" is not supported yet; use the USB → tcpip hand-off.
+- Qualcomm EDL, MediaTek BROM and Samsung Download (Odin) flashing are detected and explained, not performed.
 
 See `THIRD_PARTY_NOTICES.md` for licenses of bundled components.

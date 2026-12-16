@@ -10,6 +10,11 @@ import { ConfirmHost, Skeleton } from "@/ui/kit";
 const pages: Record<Route, React.LazyExoticComponent<React.ComponentType>> = {
   overview: lazy(() => import("@/pages/Overview")),
   mirror: lazy(() => import("@/pages/Mirror")),
+  camera: lazy(() => import("@/pages/Camera")),
+  system: lazy(() => import("@/pages/System")),
+  fastboot: lazy(() => import("@/pages/Fastboot")),
+  drivers: lazy(() => import("@/pages/Drivers")),
+  catalog: lazy(() => import("@/pages/Catalog")),
   apps: lazy(() => import("@/pages/Apps")),
   files: lazy(() => import("@/pages/Files")),
   shell: lazy(() => import("@/pages/Shell")),
@@ -56,7 +61,7 @@ export default function App() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || useApp.getState().paletteOpen) return;
-      const n = NAV.find((x) => x.key === e.key);
+      const n = NAV.find((x) => x.key === e.key.toLowerCase());
       if (n && (!n.needsDevice || useApp.getState().activeId)) navigate(n.route);
     };
     addEventListener("keydown", h);

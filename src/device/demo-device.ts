@@ -1,8 +1,16 @@
+import { AudioPlayer, demoSynth } from "./audio";
+import { DEMO_CAMERAS, DEMO_FEATURES, DEMO_SETTINGS, DemoCamera } from "./demo-camera";
 import { DemoScreen } from "./demo-screen";
 import { DEMO_PACKAGES } from "./knowledge";
 import { makeLogLine } from "./parse";
 import type {
+  ApkFile,
   AppPackage,
+  CameraInfo,
+  CameraOptions,
+  CameraSession,
+  PermissionState,
+  SystemSetting,
   DeviceClient,
   DeviceInfo,
   FileEntry,
@@ -153,7 +161,8 @@ export class DemoDeviceClient implements DeviceClient {
   #battery = 78;
   #charging = true;
   #load = 0.18;
-  #settings = new Map<string, string>([["global:window_animation_scale", "1.0"], ["system:screen_brightness", "128"]]);
+  #settings = new Map<string, string>(DEMO_SETTINGS.map(([ns, k, v]) => [`${ns}:${k}`, v]));
+  #grants = new Map<string, Map<string, boolean>>();
 
   constructor() {
     const sys = DEMO_PACKAGES.filter((p) => !p.startsWith("com.miui") && !p.startsWith("com.xiaomi") && !p.startsWith("com.heytap") && !p.startsWith("com.coloros") && !p.startsWith("com.oplus") && !p.startsWith("com.oneplus") && !p.startsWith("com.realme") && !p.startsWith("com.mi."));
@@ -594,6 +603,11 @@ export class DemoDeviceClient implements DeviceClient {
   }
 
   async pull(path: string, onProgress?: (p: Progress) => void): Promise<Blob> {
+    if (/\.apk$/i.test(path) && !this.#node(this.#resolve(path))) {
+      // installed APKs live outside the simulated sdcard tree: hand back a small stand-in archive
+      await this.#fakeTransfer(3e6, onProgress);
+      return new Blob([`Orbit demo stand-in for ${path}\n`], { type: "application/vnd.android.package-archive" });
+    }
     const n = this.#node(this.#resolve(path));
     if (!n || n.type !== "file") throw new Error("Not a file");
     if (typeof n.content === "string") return new Blob([n.content], { type: "text/plain" });
@@ -644,6 +658,180 @@ export class DemoDeviceClient implements DeviceClient {
     pb.children.set(b.slice(b.lastIndexOf("/") + 1), node);
   }
 
+
+  async installSplitApks(files: File[], onProgress?: (p: Progress) => void): Promise<string> {
+    const total = files.reduce((a, f) => a + f.size, 0);
+    await this.#fakeTransfer(total, onProgress);
+    const base = files.find((f) => /base/i.test(f.name)) ?? files[0];
+    const name = `com.sideloaded.${base.name.replace(/\.(apk|apks|xapk|apkm)$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase() || "app"}`;
+    if (!this.#pkgs.some((p) => p.name === name)) this.#pkgs.push({ name, path: `/data/app/${name}-1/base.apk`, system: false, enabled: true, installed: true, uid: 10500 + this.#pkgs.length });
+    return `Success (${files.length} splits)`;
+  }
+
+  async apkFiles(name: string): Promise<ApkFile[]> {
+    await jitter(150);
+    const p = this.#pkgs.find((x) => x.name === name);
+    if (!p) throw new Error(`Unknown package: ${name}`);
+    const h = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const dir = p.path.slice(0, p.path.lastIndexOf("/"));
+    const files: ApkFile[] = [{ name: p.path.slice(p.path.lastIndexOf("/") + 1), path: p.path, size: 4_000_000 + (h % 60_000_000) }];
+    if (!p.system && h % 2)
+      for (const split of ["split_config.arm64_v8a.apk", "split_config.xxxhdpi.apk", "split_config.en.apk"]) files.push({ name: split, path: `${dir}/${split}`, size: 40_000 + (h % 3_000_000) });
+    return files;
+  }
+
+  #grantMap(name: string) {
+    let m = this.#grants.get(name);
+    if (!m) {
+      m = new Map();
+      const h = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+      const runtime = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.POST_NOTIFICATIONS", "android.permission.READ_CONTACTS", "android.permission.READ_MEDIA_IMAGES", "android.permission.NEARBY_WIFI_DEVICES"];
+      runtime.forEach((perm, i) => (h >> i) % 3 !== 0 && m!.set(perm, ((h >> (i + 2)) & 1) === 1));
+      this.#grants.set(name, m);
+    }
+    return m;
+  }
+
+  async permissions(name: string): Promise<PermissionState[]> {
+    await jitter(200);
+    const install = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK", "android.permission.FOREGROUND_SERVICE", "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.VIBRATE"];
+    return [
+      ...[...this.#grantMap(name)].map(([perm, granted]) => ({ name: perm, granted, runtime: true })),
+      ...install.map((perm) => ({ name: perm, granted: true, runtime: false })),
+    ].sort((a, b) => Number(b.runtime) - Number(a.runtime) || a.name.localeCompare(b.name));
+  }
+
+  async setPermission(name: string, permission: string, grant: boolean) {
+    await jitter(150);
+    const m = this.#grantMap(name);
+    if (!m.has(permission)) throw new Error(`Permission ${permission} is not a changeable permission type`);
+    m.set(permission, grant);
+  }
+
+  async props(): Promise<Record<string, string>> {
+    const i = await this.info();
+    return {
+      "ro.product.manufacturer": i.manufacturer,
+      "ro.product.brand": i.brand,
+      "ro.product.model": i.model,
+      "ro.product.marketname": i.marketName,
+      "ro.product.device": i.codename,
+      "ro.product.name": "pa3qxxx",
+      "ro.product.cpu.abi": i.abi,
+      "ro.product.cpu.abilist": "arm64-v8a",
+      "ro.build.version.release": i.androidVersion,
+      "ro.build.version.sdk": String(i.sdk),
+      "ro.build.version.security_patch": i.securityPatch,
+      "ro.build.version.oneui": "80000",
+      "ro.build.display.id": i.buildId,
+      "ro.build.fingerprint": i.fingerprint,
+      "ro.build.type": "user",
+      "ro.build.tags": "release-keys",
+      "ro.board.platform": "sun",
+      "ro.soc.manufacturer": "QTI",
+      "ro.soc.model": i.socModel,
+      "ro.hardware": i.hardware,
+      "ro.boot.verifiedbootstate": "green",
+      "ro.boot.flash.locked": "1",
+      "ro.boot.warranty_bit": "0",
+      "ro.crypto.state": "encrypted",
+      "ro.crypto.type": "file",
+      "ro.debuggable": "0",
+      "ro.secure": "1",
+      "ro.adb.secure": "1",
+      "ro.sf.lcd_density": String(i.screen.density),
+      "ro.surface_flinger.max_frame_buffer_acquired_buffers": "3",
+      "ro.vendor.build.security_patch": "2026-12-01",
+      "persist.sys.timezone": "Europe/Berlin",
+      "persist.sys.locale": "en-GB",
+      "dalvik.vm.heapsize": "512m",
+      "dalvik.vm.heapgrowthlimit": "256m",
+      "gsm.operator.alpha": "Orbit Mobile",
+      "gsm.sim.state": "LOADED",
+      "net.bt.name": "Android",
+      "sys.boot_completed": "1",
+      "sys.usb.config": "mtp,adb",
+      "sys.usb.state": "mtp,adb",
+      "service.adb.root": "0",
+      "wifi.interface": "wlan0",
+    };
+  }
+
+  async settingsList(): Promise<SystemSetting[]> {
+    await jitter(250);
+    return [...this.#settings].map(([k, value]) => {
+      const i = k.indexOf(":");
+      return { namespace: k.slice(0, i) as SystemSetting["namespace"], key: k.slice(i + 1), value };
+    });
+  }
+
+  async putSetting(st: SystemSetting) {
+    await jitter(120);
+    this.#settings.set(`${st.namespace}:${st.key}`, st.value);
+  }
+
+  async features() {
+    await jitter(150);
+    return DEMO_FEATURES;
+  }
+
+  async listCameras(): Promise<CameraInfo[]> {
+    await jitter(600);
+    return DEMO_CAMERAS;
+  }
+
+  async camera(opts: CameraOptions): Promise<CameraSession> {
+    await jitter(700);
+    const info = DEMO_CAMERAS.find((c) => c.id === opts.cameraId) ?? DEMO_CAMERAS.find((c) => c.facing === (opts.facing ?? "back"))!;
+    const [aw, ah] = (opts.aspect ?? "16:9").split(":").map(Number);
+    const long = opts.maxSize || 1920;
+    const [sw, sh] = opts.size ? opts.size.split("x").map(Number) : [long, Math.round((long * ah) / aw)];
+    const scale = Math.min(1, 1280 / Math.max(sw, sh));
+    const cam = new DemoCamera(info.facing, Math.round(sw * scale), Math.round(sh * scale), opts.fps ?? 30);
+    cam.start();
+    let player: AudioPlayer | null = null;
+    let stopSynth = () => {};
+    if (opts.mic) {
+      player = new AudioPlayer("Opus · demo mic");
+      stopSynth = demoRoomTone(player);
+    }
+    return this.#videoSession(cam.canvas, () => cam.frames, `Camera ${info.id} (${info.facing}) · demo`, player, () => {
+      cam.stop();
+      stopSynth();
+    });
+  }
+
+  #videoSession(canvas: HTMLCanvasElement, frames: () => number, codec: string, player: AudioPlayer | null, onStop: () => void) {
+    let resolveEnded!: () => void;
+    const ended = new Promise<void>((r) => (resolveEnded = r));
+    let lastFrames = 0;
+    let lastAt = performance.now();
+    let fps = 0;
+    const size = { width: canvas.width, height: canvas.height };
+    return {
+      canvas,
+      size,
+      audio: player,
+      onResize: () => () => {},
+      snapshot: () => new Promise<Blob | undefined>((r) => canvas.toBlob((b) => r(b ?? undefined), "image/png")),
+      stats() {
+        const now = performance.now();
+        if (now - lastAt >= 900) {
+          fps = ((frames() - lastFrames) * 1000) / (now - lastAt);
+          lastFrames = frames();
+          lastAt = now;
+        }
+        return { fps, frames: frames(), dropped: 0, width: canvas.width, height: canvas.height, codec };
+      },
+      ended,
+      stop: async () => {
+        onStop();
+        await player?.close();
+        resolveEnded();
+      },
+    };
+  }
+
   #screen: DemoScreen | null = null;
   async screenshot(): Promise<Blob> {
     const s = this.#screen ?? new DemoScreen(() => this.#battery);
@@ -669,6 +857,8 @@ export class DemoDeviceClient implements DeviceClient {
     let lastFrames = 0;
     let lastAt = performance.now();
     let fps = 0;
+    const player = opts.audio ? new AudioPlayer("Opus · demo synth") : null;
+    const stopSynth = player ? demoSynth(player) : () => {};
     const size = { width: screen.width, height: screen.height };
     screen.onResize((w, h) => {
       size.width = w;
@@ -677,6 +867,7 @@ export class DemoDeviceClient implements DeviceClient {
     return {
       canvas: screen.canvas,
       size,
+      audio: player,
       onResize: (cb) => screen.onResize(cb),
       touch: (a, x, y) => screen.touch(a, x, y),
       scroll: (_x, _y, _dx, dy) => screen.scroll(dy),
@@ -703,6 +894,8 @@ export class DemoDeviceClient implements DeviceClient {
       ended,
       stop: async () => {
         screen.stop();
+        stopSynth();
+        await player?.close();
         if (this.#screen === screen) this.#screen = null;
         resolveEnded();
       },
@@ -741,4 +934,31 @@ async function generateImage(seed: string): Promise<Blob> {
   ctx.lineTo(960, 720);
   ctx.fill();
   return c.convertToBlob({ type: "image/png" });
+}
+
+/** Soft room tone (filtered noise) standing in for a phone microphone. */
+function demoRoomTone(player: AudioPlayer): () => void {
+  const ctx = player.ctx;
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) {
+    last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+    d[i] = last * 3.5;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  const g = ctx.createGain();
+  g.gain.value = 0.25;
+  src.connect(g).connect(player.input);
+  src.start();
+  return () => {
+    try {
+      src.stop();
+    } catch {
+      /* already stopped */
+    }
+  };
 }

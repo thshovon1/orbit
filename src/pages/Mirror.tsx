@@ -18,10 +18,13 @@ import {
   Upload,
   Volume1,
   Volume2,
+  VolumeX,
+  Speaker,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast, useActive, useSettings, withToast } from "@/app/store";
 import type { MirrorSession, MirrorStats, NavKey } from "@/device/types";
+import { AudioMeter } from "@/ui/AudioMeter";
 import { Badge, Button, Card, cx, download, Empty, Segmented, Switch } from "@/ui/kit";
 
 const QUALITY = {
@@ -59,6 +62,8 @@ export default function Mirror() {
   const [rec, setRec] = useState<{ started: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [touches, setTouches] = useState<{ id: number; x: number; y: number }[]>([]);
+  const [vol, setVol] = useState(0.8);
+  const [muted, setMuted] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -72,7 +77,11 @@ export default function Mirror() {
     setStarting(true);
     try {
       const q = QUALITY[settings.mirrorQuality];
-      const ses = await client.mirror({ maxSize: q.maxSize, bitRate: q.bitRate, maxFps: settings.mirrorFps, turnScreenOff: false });
+      const ses = await client.mirror({ maxSize: q.maxSize, bitRate: q.bitRate, maxFps: settings.mirrorFps, turnScreenOff: false, audio: settings.mirrorAudio });
+      if (ses.audio) {
+        ses.audio.volume = vol;
+        ses.audio.muted = muted;
+      } else if (settings.mirrorAudio && ses.audioError) toast({ tone: "warn", title: "Mirroring without audio", body: ses.audioError });
       setSession(ses);
       setSize({ w: ses.size.width, h: ses.size.height });
       ses.onResize((w, h) => setSize({ w, h }));
@@ -82,7 +91,14 @@ export default function Mirror() {
     } finally {
       setStarting(false);
     }
-  }, [client, settings.mirrorQuality, settings.mirrorFps]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, settings.mirrorQuality, settings.mirrorFps, settings.mirrorAudio]);
+
+  useEffect(() => {
+    if (!session?.audio) return;
+    session.audio.volume = vol;
+    session.audio.muted = muted;
+  }, [session, vol, muted]);
 
   const stop = useCallback(async () => {
     recorder.current?.stop();
@@ -169,7 +185,8 @@ export default function Mirror() {
     }
     if (!session) return;
     const stream = session.canvas.captureStream(settings.mirrorFps);
-    const type = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
+    session.audio?.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+    const type = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=avc1", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp9", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
     const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 12_000_000 });
     const chunks: Blob[] = [];
     mr.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
@@ -300,6 +317,34 @@ export default function Mirror() {
               )}
             </div>
           </div>
+        </Card>
+
+        <Card className="p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Speaker className="size-4 text-accent" /> Audio
+            </div>
+            <Switch checked={settings.mirrorAudio} onChange={(v) => settings.set({ mirrorAudio: v })} label="Forward device audio" />
+          </div>
+          {session?.audio ? (
+            <div className="space-y-2.5">
+              <AudioMeter audio={session.audio} className="h-10 w-full" bars={32} />
+              <div className="flex items-center gap-2">
+                <Button size="icon-sm" variant="ghost" onClick={() => setMuted((m) => !m)} aria-label={muted ? "Unmute" : "Mute"}>
+                  {muted || vol === 0 ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                </Button>
+                <input type="range" className="range flex-1" min={0} max={1} step={0.01} value={muted ? 0 : vol} onChange={(e) => (setVol(Number(e.target.value)), setMuted(false))} aria-label="Volume" />
+                <span className="tabular w-9 text-right text-xs text-faint">{Math.round((muted ? 0 : vol) * 100)}%</span>
+              </div>
+              <div className="text-[11px] text-faint">
+                {session.audio.codec} · {(session.audio.latency() * 1000).toFixed(0)} ms buffer · included in recordings
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs leading-relaxed text-faint">
+              {settings.mirrorAudio ? (session ? (session.audioError ?? "No audio stream.") : "Device audio plays here when mirroring starts (Android 11+).") : "Audio forwarding is off. Turn it on and restart the stream."}
+            </div>
+          )}
         </Card>
 
         <Card className="p-4">

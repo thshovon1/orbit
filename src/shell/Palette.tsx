@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Camera, CornerDownLeft, Moon, Palette as PaletteIcon, Power, RotateCcw, Search, Sparkles, Sun, Usb, type LucideIcon } from "lucide-react";
+import { Camera, CornerDownLeft, Moon, Palette as PaletteIcon, Power, RotateCcw, Search, Sparkles, Sun, Usb, Wifi, Zap, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { connectDemo, connectUsbDevice } from "@/app/connect";
+import { connectDemo, connectFastboot, connectUsbDevice } from "@/app/connect";
 import { useApp, useSettings, withToast, type Accent } from "@/app/store";
 import { confirmDialog, cx, download, Kbd } from "@/ui/kit";
 import { NAV } from "./nav";
@@ -63,6 +63,18 @@ export function CommandPalette() {
       ...NAV.map((n) => ({ id: `go-${n.route}`, label: `Go to ${n.label}`, hint: n.desc, group: "Navigate", icon: n.icon, needsDevice: n.needsDevice, run: () => navigate(n.route) })),
       { id: "usb", label: "Pair a USB device", hint: "WebUSB · ADB", group: "Connect", icon: Usb, run: () => connectUsbDevice() },
       { id: "demo", label: "Add the demo device", hint: "Explore every feature without a phone", group: "Connect", icon: Sparkles, run: () => connectDemo() },
+      { id: "fastboot-usb", label: "Connect a fastboot device", hint: "Bootloader / fastbootd over WebUSB", group: "Connect", icon: Zap, run: () => (navigate("fastboot"), void connectFastboot(false)) },
+      { id: "fastboot-demo", label: "Open the demo bootloader", hint: "Try flashing without a phone", group: "Connect", icon: Zap, run: () => (navigate("fastboot"), void connectFastboot(true)) },
+      { id: "wifi", label: "Connect over Wi-Fi", hint: "Wireless ADB through Orbit Bridge", group: "Connect", icon: Wifi, run: () => {
+          if (useApp.getState().activeId) {
+            navigate("toolbox");
+            setTimeout(() => document.getElementById("wireless")?.scrollIntoView({ behavior: "smooth" }), 400);
+          } else {
+            navigate("overview");
+            setTimeout(() => dispatchEvent(new Event("orbit:wifi")), 50);
+          }
+        } },
+      { id: "webcam", label: "Start the phone webcam", hint: "Camera page", group: "Device", icon: Camera, needsDevice: true, run: () => navigate("camera") },
       {
         id: "shot",
         label: "Take a screenshot",

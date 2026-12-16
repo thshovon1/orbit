@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Command, Info, Monitor, Moon, Plus, Smartphone, Sun, Unplug, Usb, X, XCircle, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Command, Info, Monitor, Moon, Plus, Smartphone, Sun, Unplug, Usb, Wifi, X, XCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { connectDemo, connectUsbDevice } from "@/app/connect";
 import { useActive, useApp, useSettings } from "@/app/store";
@@ -29,7 +29,7 @@ export function Sidebar() {
   const navigate = useApp((s) => s.navigate);
   const hasDevice = useApp((s) => !!s.activeId);
   return (
-    <nav className="relative z-10 hidden w-[232px] shrink-0 flex-col gap-1 px-3 pt-4 pb-3 md:flex" aria-label="Main">
+    <nav className="relative z-10 hidden h-full w-[232px] shrink-0 flex-col gap-1 px-3 pt-4 pb-3 md:flex" aria-label="Main">
       <div className="mb-5 flex items-center gap-2.5 px-2.5">
         <Logo />
         <div className="leading-tight">
@@ -37,31 +37,35 @@ export function Sidebar() {
           <div className="text-[11px] text-faint">Android Device Studio</div>
         </div>
       </div>
-      {NAV.map((n) => {
-        const active = route === n.route;
-        const disabled = n.needsDevice && !hasDevice;
-        return (
-          <button
-            key={n.route}
-            onClick={() => navigate(n.route)}
-            disabled={disabled}
-            className={cx(
-              "group relative flex h-9 items-center gap-3 rounded-xl px-2.5 text-[13.5px] font-medium transition-colors disabled:opacity-35",
-              active ? "text-fg" : "text-muted hover:text-fg",
-              n.route === "settings" && "mt-auto",
-            )}
-          >
-            {active && (
-              <motion.span layoutId="nav-active" className="absolute inset-0 -z-10 rounded-xl border border-line-2 bg-panel shadow-[var(--shadow)]" transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}>
-                <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-accent-grad" />
-              </motion.span>
-            )}
-            <n.icon className={cx("size-[18px] transition-colors", active ? "text-accent" : "text-faint group-hover:text-muted")} strokeWidth={1.8} />
-            <span className="flex-1 text-left">{n.label}</span>
-            <span className="kbd opacity-0 transition-opacity group-hover:opacity-100">{n.key}</span>
-          </button>
-        );
-      })}
+      <div className="-mr-1 flex min-h-0 flex-1 flex-col overflow-y-auto pr-1">
+        {NAV.map((n, i) => {
+          const active = route === n.route;
+          const disabled = n.needsDevice && !hasDevice;
+          const header = n.group && n.group !== NAV[i - 1]?.group;
+          return (
+            <div key={n.route} className={cx(n.route === "settings" && "mt-auto pt-3")}>
+              {header && <div className={cx("px-2.5 pb-1 text-[10.5px] font-semibold tracking-[.08em] text-faint uppercase", i > 0 && "pt-3")}>{n.group}</div>}
+              <button
+                onClick={() => navigate(n.route)}
+                disabled={disabled}
+                className={cx(
+                  "group relative flex h-[34px] w-full items-center gap-3 rounded-xl px-2.5 text-[13.5px] font-medium transition-colors disabled:opacity-35",
+                  active ? "text-fg" : "text-muted hover:text-fg",
+                )}
+              >
+                {active && (
+                  <motion.span layoutId="nav-active" className="absolute inset-0 -z-10 rounded-xl border border-line-2 bg-panel shadow-[var(--shadow)]" transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}>
+                    <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-accent-grad" />
+                  </motion.span>
+                )}
+                <n.icon className={cx("size-[18px] transition-colors", active ? "text-accent" : "text-faint group-hover:text-muted")} strokeWidth={1.8} />
+                <span className="flex-1 text-left">{n.label}</span>
+                <span className="kbd opacity-0 transition-opacity group-hover:opacity-100">{n.key.toUpperCase()}</span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </nav>
   );
 }
@@ -73,10 +77,10 @@ export function BottomNav() {
   const hasDevice = useApp((s) => !!s.activeId);
   return (
     <nav className="panel fixed inset-x-2 bottom-2 z-30 flex justify-around !rounded-2xl px-1 py-1.5 md:hidden">
-      {NAV.filter((n) => ["overview", "mirror", "apps", "files", "shell", "settings"].includes(n.route)).map((n) => (
+      {NAV.filter((n) => (hasDevice ? ["overview", "mirror", "apps", "files", "shell", "settings"] : ["overview", "fastboot", "drivers", "catalog", "settings"]).includes(n.route)).map((n) => (
         <button key={n.route} disabled={n.needsDevice && !hasDevice} onClick={() => navigate(n.route)} className={cx("flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[10px] disabled:opacity-35", route === n.route ? "text-accent" : "text-muted")}>
           <n.icon className="size-5" strokeWidth={1.8} />
-          {n.label}
+          {n.label.split(" ")[0]}
         </button>
       ))}
     </nav>
@@ -146,7 +150,7 @@ function DeviceSwitcher() {
         </span>
         <span className="hidden max-w-[160px] text-left leading-tight sm:block">
           <span className="block truncate text-[13px] font-semibold">{active.info?.marketName ?? "Connecting…"}</span>
-          <span className="block truncate text-[11px] text-faint">{active.client.transport === "demo" ? "Demo · simulated" : `USB · ${active.client.serial}`}</span>
+          <span className="block truncate text-[11px] text-faint">{active.client.transport === "demo" ? "Demo · simulated" : `${active.client.transport === "tcp" ? "Wi-Fi" : "USB"} · ${active.client.serial}`}</span>
         </span>
         <ChevronDown className={cx("size-4 text-faint transition-transform", open && "rotate-180")} />
       </button>
@@ -167,7 +171,7 @@ function DeviceSwitcher() {
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{s.info?.marketName ?? s.client.serial}</span>
                     <span className="block truncate text-xs text-faint">
-                      Android {s.info?.androidVersion ?? "…"} · {s.client.transport === "demo" ? "demo" : s.client.serial}
+                      Android {s.info?.androidVersion ?? "…"} · {s.client.transport === "demo" ? "demo" : `${s.client.transport === "tcp" ? "Wi-Fi" : "USB"} ${s.client.serial}`}
                     </span>
                   </span>
                 </button>
@@ -180,6 +184,9 @@ function DeviceSwitcher() {
             <div className="my-1 h-px bg-line" />
             <button onClick={() => (setOpen(false), connectUsbDevice())} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
               <Plus className="size-4" /> Pair another USB device
+            </button>
+            <button onClick={() => (setOpen(false), useApp.getState().navigate("toolbox"), setTimeout(() => document.getElementById("wireless")?.scrollIntoView({ behavior: "smooth" }), 400))} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
+              <Wifi className="size-4" /> Connect over Wi-Fi
             </button>
             {!list.some((s) => s.client.transport === "demo") && (
               <button onClick={() => (setOpen(false), connectDemo())} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-sm text-muted hover:bg-panel-2 hover:text-fg">
