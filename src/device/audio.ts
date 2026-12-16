@@ -129,14 +129,20 @@ export async function pumpAudio(stream: ReadableStream<MediaPacket>, codec: "opu
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (codec === "raw") {
-        if (value.type === "data") player.feedS16(value.data);
-        continue;
-      }
-      if (value.type === "configuration") {
-        decoder!.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 2, description: value.data });
-      } else if (decoder!.state === "configured") {
-        decoder!.decode(new EncodedAudioChunk({ type: "key", timestamp: Number(value.pts ?? 0n), data: value.data }));
+      // A bad packet or a decoder error must not stop the read loop: an unread scrcpy
+      // socket backs up and stalls the server's audio thread.
+      try {
+        if (codec === "raw") {
+          if (value.type === "data") player.feedS16(value.data);
+          continue;
+        }
+        if (value.type === "configuration") {
+          decoder!.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 2, description: value.data });
+        } else if (decoder!.state === "configured") {
+          decoder!.decode(new EncodedAudioChunk({ type: "key", timestamp: Number(value.pts ?? 0n), data: value.data }));
+        }
+      } catch {
+        /* drop this packet */
       }
     }
   } catch {
