@@ -1,6 +1,6 @@
-import { Check, ExternalLink, FolderOpen, Keyboard, Laptop, Lock, Palette, ShieldCheck, Trash2, Zap } from "lucide-react";
+import { Check, Download, ExternalLink, FolderOpen, Keyboard, Laptop, Lock, Palette, RefreshCw, ShieldCheck, Trash2, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { native, nativeInfo, type NativeInfo } from "@/native";
+import { native, nativeError, nativeInfo, type NativeInfo, type UpdateResult } from "@/native";
 import { useSettings, toast, type Accent, type Theme } from "@/app/store";
 import { Logo } from "@/shell/Chrome";
 import { NAV } from "@/shell/nav";
@@ -118,7 +118,21 @@ export default function Settings() {
 
 function DesktopCard() {
   const [info, setInfo] = useState<NativeInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<UpdateResult | null>(null);
+  const autoUpdateCheck = useSettings((s) => s.autoUpdateCheck);
+  const set = useSettings((s) => s.set);
   useEffect(() => void nativeInfo().then(setInfo), []);
+  const checkNow = async () => {
+    setChecking(true);
+    try {
+      setResult(await native!.update.check());
+    } catch (e) {
+      setResult({ status: "unavailable", current: info?.version ?? "", message: `Couldn't check: ${nativeError(e)}` });
+    } finally {
+      setChecking(false);
+    }
+  };
   const os = { win32: "Windows", darwin: "macOS", linux: "Linux" }[info?.platform ?? ""] ?? info?.platform;
   return (
     <Card>
@@ -133,6 +147,24 @@ function DesktopCard() {
             <div className="text-faint">Local relay</div>
             <div className="font-medium">{info?.bridgeUrl ? `127.0.0.1:${new URL(info.bridgeUrl).port}` : "not running"}</div>
           </div>
+        </div>
+        <Field label="Check for updates automatically" hint="Once a day, Orbit asks GitHub for a newer release">
+          <Switch checked={autoUpdateCheck} onChange={(v) => set({ autoUpdateCheck: v })} label="Check for updates automatically" />
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" loading={checking} icon={<RefreshCw className="size-3.5" />} onClick={() => void checkNow()}>
+            Check now
+          </Button>
+          {result?.status === "available" && (
+            <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} onClick={() => void native!.openExternal(result.installerUrl ?? result.url)}>
+              Download {result.version}
+            </Button>
+          )}
+          {result && (
+            <span role="status" className={cx("text-xs", result.status === "unavailable" ? "text-warn" : result.status === "available" ? "text-accent" : "text-ok")}>
+              {result.message}
+            </span>
+          )}
         </div>
         <p className="text-xs text-muted">Shortcuts: F11 full screen, Ctrl + / Ctrl − zoom, Ctrl 0 reset zoom.</p>
         <div>

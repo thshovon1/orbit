@@ -7,6 +7,7 @@
  *   - an in-process TCP bridge, so Wi-Fi ADB and the adb server work with no setup
  *   - Google platform-tools (adb) download/start/stop, for vendor drivers and pairing codes
  *   - Windows USB driver inspection and Google USB driver install (pnputil, elevated)
+ *   - a daily check for a newer Orbit release on GitHub (a notice only; nothing auto-installs)
  *   - a native-feeling window: overlay caption buttons, remembered size, single instance
  */
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, session, shell } from "electron";
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { startBridge } from "../dist/bridge/orbit-bridge.mjs";
 import * as adbTools from "./adb-tools.mjs";
 import * as drivers from "./drivers.mjs";
+import * as updater from "./updater.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = join(HERE, "..", "dist");
@@ -106,6 +108,7 @@ function createWindow() {
     },
   });
   if (s.maximized) win.maximize();
+  updater.attach(win);
 
   win.once("ready-to-show", () => win.show());
   for (const ev of ["resize", "move", "close"]) win.on(ev, () => void saveWindowState());
@@ -248,6 +251,7 @@ const handlers = {
     if (which === "userData") return shell.openPath(app.getPath("userData"));
     if (which === "adb") return adbTools.status().then((s) => s.path && shell.showItemInFolder(s.path));
   },
+  ...updater.handlers,
 };
 for (const [ch, fn] of Object.entries(handlers)) {
   ipcMain.handle(ch, async (e, ...args) => {

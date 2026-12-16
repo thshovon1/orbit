@@ -57,6 +57,20 @@ export interface NativeInfo {
   userData: string;
 }
 
+/** A newer Orbit release on GitHub. */
+export interface UpdateInfo {
+  version: string;
+  url: string;
+  notes: string;
+  publishedAt: string | null;
+  installerUrl: string | null;
+}
+
+export type UpdateResult =
+  | ({ status: "available"; current: string; message: string } & UpdateInfo)
+  | { status: "current"; current: string; version: string; message: string }
+  | { status: "unavailable"; current: string; message: string };
+
 export interface OrbitNative {
   platform: string;
   info(): Promise<NativeInfo>;
@@ -75,6 +89,11 @@ export interface OrbitNative {
     list(vids: string[]): Promise<{ supported: boolean; devices: WinUsbDevice[] }>;
     installGoogle(): Promise<DriverInstallResult>;
     openDeviceManager(): Promise<void>;
+  };
+  update: {
+    check(): Promise<UpdateResult>;
+    setAuto(on: boolean): Promise<void>;
+    onAvailable(cb: (u: UpdateInfo) => void): () => void;
   };
   openExternal(url: string): Promise<void>;
   showFolder(which: "userData" | "adb"): Promise<void>;

@@ -19,6 +19,10 @@ export interface Settings {
   mirrorAudio: boolean;
   bridgeUrl: string;
   recentHosts: string[];
+  /** desktop app: look for a newer release on GitHub once a day */
+  autoUpdateCheck: boolean;
+  /** desktop app: release version the user chose "Later" for */
+  updateSnoozed: string;
   set: (patch: Partial<Omit<Settings, "set">>) => void;
 }
 
@@ -36,6 +40,8 @@ export const useSettings = create<Settings>()(
       mirrorAudio: true,
       bridgeUrl: "",
       recentHosts: [],
+      autoUpdateCheck: true,
+      updateSnoozed: "",
       set: (patch) => set(patch),
     }),
     { name: "orbit.settings", version: 1 },

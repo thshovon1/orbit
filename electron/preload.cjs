@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld("orbitNative", {
     installGoogle: invoke("orbit:drivers-install-google"),
     openDeviceManager: invoke("orbit:open-device-manager"),
   },
+  update: {
+    check: invoke("orbit:update-check"),
+    setAuto: invoke("orbit:update-auto"),
+    onAvailable: subscribe("orbit:update-available"),
+  },
   openExternal: invoke("orbit:open-external"),
   showFolder: invoke("orbit:show-folder"),
 });

@@ -6,6 +6,7 @@ import { CommandPalette } from "@/shell/Palette";
 import { NativeUsbPicker } from "@/shell/NativeUsbPicker";
 import { isDesktop } from "@/native";
 import { NAV } from "@/shell/nav";
+import { UpdateBanner } from "@/shell/UpdateBanner";
 import { Welcome } from "@/shell/Welcome";
 import { ConfirmHost, Skeleton } from "@/ui/kit";
 
@@ -98,6 +99,7 @@ export default function App() {
       <CommandPalette />
       <ConfirmHost />
       {isDesktop && <NativeUsbPicker />}
+      {isDesktop && <UpdateBanner />}
       <Toaster />
     </div>
   );
